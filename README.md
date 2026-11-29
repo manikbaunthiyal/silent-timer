@@ -8,7 +8,9 @@ An offline Android utility that temporarily puts your phone in **Vibration mode*
 
 ## Why Silent Timer?
 
-Most silent/timer apps on the Play Store force **Do Not Disturb (DND)**, which can hide incoming calls, priority messages, or notifications you still want to feel. Silent Timer switches your ringer directly to **Vibration mode (`RINGER_MODE_VIBRATE`)** while keeping **DND OFF**, then restores whatever mode you had before.
+Inspired by the built-in timed mute feature in **Xiaomi, POCO, and Redmi** (MIUI / HyperOS) volume panels—where you can silence your phone for a set duration and let sound return automatically. After switching to an **iQOO** phone, I found that most other Android brands don't offer this natively, and Play Store alternatives almost always force **Do Not Disturb (DND)** instead.
+
+Forcing DND can block incoming calls, priority notifications, or vibrations you still want to feel. Silent Timer brings that clean timed-mute workflow to any Android phone by switching your ringer directly to **Vibration mode (`RINGER_MODE_VIBRATE`)** while keeping **DND OFF**, then vibrating twice and restoring whatever mode you had before.
 
 ## Features
 
