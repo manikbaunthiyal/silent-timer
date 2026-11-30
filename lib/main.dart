@@ -1,156 +1,191 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-void main() {
+const MethodChannel _silentTimerChannel =
+    MethodChannel('com.manik.silenttimer/silent_timer');
+
+const List<int> _defaultDurations = [5, 15, 30, 60, 120];
+
+enum LayoutStyle { clock, minimal }
+
+ThemeMode _parseThemeMode(String? saved) => switch (saved) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+
+LayoutStyle _parseLayoutStyle(String? saved) => switch (saved) {
+      'minimal' => LayoutStyle.minimal,
+      _ => LayoutStyle.clock,
+    };
+
+int _sanitizeExtraPreset(int? raw) {
+  if (raw == null ||
+      raw < 1 ||
+      raw > 1440 ||
+      _defaultDurations.contains(raw)) {
+    return 0;
+  }
+  return raw;
+}
+
+Future<T> _invokePrefsOr<T>(
+  String method,
+  T fallback,
+) async {
+  try {
+    final result = await _silentTimerChannel.invokeMethod<T>(method);
+    return result ?? fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+String _formatDurationLabel(int minutes) {
+  if (minutes < 60) return '$minutes min';
+  if (minutes == 60) return '1 hour';
+  if (minutes % 60 == 0) return '${minutes ~/ 60} hours';
+  return '$minutes min';
+}
+
+Widget _sheetHandle() {
+  return Center(
+    child: Container(
+      width: 36,
+      height: 4,
+      decoration: BoxDecoration(
+        color: const Color(0xFF8E8E93).withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(2),
+      ),
+    ),
+  );
+}
+
+Future<({ThemeMode themeMode, LayoutStyle layoutStyle, int extraPresetMinutes})>
+    _readInitialPrefs() async {
+  final results = await Future.wait<Object?>([
+    _invokePrefsOr<String>('getThemeMode', 'system'),
+    _invokePrefsOr<String>('getLayoutStyle', 'clock'),
+    _invokePrefsOr<int>('getExtraPresetMinutes', 0),
+  ]);
+  return (
+    themeMode: _parseThemeMode(results[0] as String?),
+    layoutStyle: _parseLayoutStyle(results[1] as String?),
+    extraPresetMinutes: _sanitizeExtraPreset(results[2] as int?),
+  );
+}
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const SilentTimerApp());
+  final initialPrefs = await _readInitialPrefs();
+  runApp(
+    SilentTimerApp(
+      initialThemeMode: initialPrefs.themeMode,
+      initialLayoutStyle: initialPrefs.layoutStyle,
+      initialExtraPresetMinutes: initialPrefs.extraPresetMinutes,
+    ),
+  );
 }
 
 class SilentTimerApp extends StatefulWidget {
-  const SilentTimerApp({super.key});
+  const SilentTimerApp({
+    super.key,
+    this.initialThemeMode,
+    this.initialLayoutStyle,
+    this.initialExtraPresetMinutes,
+  });
+
+  final ThemeMode? initialThemeMode;
+  final LayoutStyle? initialLayoutStyle;
+  final int? initialExtraPresetMinutes;
 
   @override
   State<SilentTimerApp> createState() => _SilentTimerAppState();
 }
 
 class _SilentTimerAppState extends State<SilentTimerApp> {
-  static const String _themePreferenceKey = 'silent_timer_theme_mode';
-  ThemeMode _themeMode = ThemeMode.system;
+  late ThemeMode _themeMode;
+  late LayoutStyle _layoutStyle;
+  late int _extraPresetMinutes;
 
   @override
   void initState() {
     super.initState();
-    _loadThemeMode();
-  }
-
-  Future<void> _loadThemeMode() async {
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      final saved = preferences.getString(_themePreferenceKey);
-      if (!mounted) return;
-      setState(() {
-        _themeMode = switch (saved) {
-          'light' => ThemeMode.light,
-          'dark' => ThemeMode.dark,
-          _ => ThemeMode.system,
-        };
-      });
-    } catch (_) {
-      // Keep default system theme if preferences are unavailable.
+    _themeMode = widget.initialThemeMode ?? ThemeMode.system;
+    _layoutStyle = widget.initialLayoutStyle ?? LayoutStyle.clock;
+    _extraPresetMinutes =
+        _sanitizeExtraPreset(widget.initialExtraPresetMinutes);
+    if (widget.initialThemeMode == null ||
+        widget.initialLayoutStyle == null ||
+        widget.initialExtraPresetMinutes == null) {
+      _loadSavedPrefs();
     }
   }
 
-  Future<void> _setThemeMode(ThemeMode mode) async {
+  Future<void> _loadSavedPrefs() async {
+    final loaded = await _readInitialPrefs();
+    if (!mounted) return;
+    setState(() {
+      _themeMode = widget.initialThemeMode ?? loaded.themeMode;
+      _layoutStyle = widget.initialLayoutStyle ?? loaded.layoutStyle;
+      _extraPresetMinutes = _sanitizeExtraPreset(
+        widget.initialExtraPresetMinutes ?? loaded.extraPresetMinutes,
+      );
+    });
+  }
+
+  Future<void> _persistPref(String method, Map<String, Object> args) async {
+    try {
+      await _silentTimerChannel.invokeMethod<bool>(method, args);
+    } catch (_) {
+      // The selected setting still applies for this app session.
+    }
+  }
+
+  void _setThemeMode(ThemeMode mode) {
     setState(() => _themeMode = mode);
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      final value = switch (mode) {
-        ThemeMode.light => 'light',
-        ThemeMode.dark => 'dark',
-        ThemeMode.system => 'system',
-      };
-      await preferences.setString(_themePreferenceKey, value);
-    } catch (_) {
-      // The selected theme still applies for this app session.
-    }
+    _persistPref('setThemeMode', {'mode': mode.name});
   }
 
-  ThemeData _lightTheme() {
-    const blue = Color(0xFF3478F6);
-    const ink = Color(0xFF17253D);
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.light,
-      scaffoldBackgroundColor: const Color(0xFFF5F8FF),
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: blue,
-        brightness: Brightness.light,
-        surface: Colors.white,
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFF5F8FF),
-        foregroundColor: ink,
-        elevation: 0,
-        centerTitle: false,
-      ),
-      cardTheme: CardThemeData(
-        color: Colors.white,
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: Color(0xFFE2EAF8)),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: const Color(0xFFF5F8FF),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: Color(0xFFD9E4F7)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: Color(0xFFD9E4F7)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: blue, width: 1.6),
-        ),
-      ),
-      snackBarTheme: const SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  void _setLayoutStyle(LayoutStyle style) {
+    setState(() => _layoutStyle = style);
+    _persistPref('setLayoutStyle', {'style': style.name});
   }
 
-  ThemeData _darkTheme() {
-    const electricBlue = Color(0xFF00BFFF);
+  void _setExtraPresetMinutes(int minutes) {
+    final sanitized = _sanitizeExtraPreset(minutes);
+    setState(() => _extraPresetMinutes = sanitized);
+    _persistPref('setExtraPresetMinutes', {'minutes': sanitized});
+  }
+
+  ThemeData _buildTheme(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: Colors.black,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: electricBlue,
-        brightness: Brightness.dark,
-        surface: const Color(0xFF0C0C0F),
+      brightness: brightness,
+      scaffoldBackgroundColor:
+          isDark ? Colors.black : const Color(0xFFF2F2F7),
+      colorScheme: ColorScheme(
+        brightness: brightness,
+        primary: isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF),
+        onPrimary: Colors.white,
+        secondary: isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF),
+        onSecondary: Colors.white,
+        error: isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30),
+        onError: Colors.white,
+        surface: isDark ? const Color(0xFF1C1C1E) : Colors.white,
+        onSurface: isDark ? Colors.white : const Color(0xFF1C1C1E),
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        centerTitle: false,
-      ),
-      cardTheme: CardThemeData(
-        color: const Color(0xFF0C0C0F),
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: const BorderSide(color: Color(0xFF18364A)),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: const Color(0xFF101014),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: Color(0xFF254257)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: Color(0xFF254257)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: electricBlue, width: 1.6),
-        ),
-      ),
-      snackBarTheme: const SnackBarThemeData(
+      snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
+        backgroundColor:
+            isDark ? const Color(0xFF2C2C2E) : const Color(0xFF1C1C1E),
+        contentTextStyle: const TextStyle(color: Colors.white),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }
@@ -160,12 +195,16 @@ class _SilentTimerAppState extends State<SilentTimerApp> {
     return MaterialApp(
       title: 'Silent Timer',
       debugShowCheckedModeBanner: false,
-      theme: _lightTheme(),
-      darkTheme: _darkTheme(),
+      theme: _buildTheme(Brightness.light),
+      darkTheme: _buildTheme(Brightness.dark),
       themeMode: _themeMode,
       home: SilentTimerHome(
         themeMode: _themeMode,
         onThemeModeChanged: _setThemeMode,
+        layoutStyle: _layoutStyle,
+        onLayoutStyleChanged: _setLayoutStyle,
+        extraPresetMinutes: _extraPresetMinutes,
+        onExtraPresetChanged: _setExtraPresetMinutes,
       ),
     );
   }
@@ -176,10 +215,18 @@ class SilentTimerHome extends StatefulWidget {
     super.key,
     required this.themeMode,
     required this.onThemeModeChanged,
+    required this.layoutStyle,
+    required this.onLayoutStyleChanged,
+    required this.extraPresetMinutes,
+    required this.onExtraPresetChanged,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final LayoutStyle layoutStyle;
+  final ValueChanged<LayoutStyle> onLayoutStyleChanged;
+  final int extraPresetMinutes;
+  final ValueChanged<int> onExtraPresetChanged;
 
   @override
   State<SilentTimerHome> createState() => _SilentTimerHomeState();
@@ -187,9 +234,8 @@ class SilentTimerHome extends StatefulWidget {
 
 class _SilentTimerHomeState extends State<SilentTimerHome>
     with WidgetsBindingObserver {
-  static const platform = MethodChannel('com.manik.silenttimer/silent_timer');
+  static const MethodChannel platform = _silentTimerChannel;
 
-  final List<int> durations = [5, 15, 30, 60, 120];
   final TextEditingController customMinutesController =
       TextEditingController(text: '10');
 
@@ -201,27 +247,62 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   bool _handlingTileLaunch = false;
   bool _askedNotificationOnce = false;
   bool _appResumed = true;
+
   String status = 'Checking permission...';
   int remainingSeconds = 0;
+  int remainingMs = 0;
+  int totalDurationMs = 0;
   int customMinutes = 10;
+  int selectedMinimalMinutes = 15;
   Timer? countdownTimer;
   int selectedTab = 0;
 
-  bool get isDark => Theme.of(context).brightness == Brightness.dark;
-  Color get accent => isDark
-      ? const Color(0xFF00BFFF)
-      : const Color(0xFF3478F6);
-  Color get muted => isDark
-      ? const Color(0xFF9AB0BF)
-      : const Color(0xFF687B98);
-  Color get panelColor =>
-      isDark ? const Color(0xFF0C0C0F) : Colors.white;
+  ColorScheme get _colors => Theme.of(context).colorScheme;
+  bool get isDark => _colors.brightness == Brightness.dark;
+  Color get iosBlue => _colors.primary;
+  Color get iosRed => _colors.error;
+  Color get iosGreen => const Color(0xFF30D158);
+  Color get iosOrange =>
+      isDark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
+  Color get surfaceColor => _colors.surface;
+  Color get segmentTrackColor =>
+      isDark ? const Color(0xFF1C1C1E) : const Color(0xFFE5E5EA);
+  Color get segmentThumbColor =>
+      isDark ? const Color(0xFF2C2C2E) : Colors.white;
+  Color get textPrimary => _colors.onSurface;
+  Color get textSecondary => const Color(0xFF8E8E93);
+  Color get hairlineColor =>
+      isDark ? const Color(0xFF38383A) : const Color(0xFFC6C6C8);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _restoreTotalDuration();
     initialize();
+  }
+
+  @override
+  void didUpdateWidget(SilentTimerHome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.extraPresetMinutes != oldWidget.extraPresetMinutes) {
+      if (widget.extraPresetMinutes > 0) {
+        selectedMinimalMinutes = widget.extraPresetMinutes;
+      } else if (!_defaultDurations.contains(selectedMinimalMinutes)) {
+        selectedMinimalMinutes = 15;
+      }
+    }
+  }
+
+  Future<void> _restoreTotalDuration() async {
+    try {
+      final saved = await platform.invokeMethod<int>('getTotalDurationMs') ?? 0;
+      if (mounted && saved > 0) {
+        setState(() => totalDurationMs = saved);
+      }
+    } catch (_) {
+      // Optional visual ring scale only.
+    }
   }
 
   void _syncUiTicker() {
@@ -249,64 +330,110 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   Future<void> handleTileLaunch() async {
     if (_handlingTileLaunch || !mounted) return;
 
+    _handlingTileLaunch = true;
     try {
-      final action =
-          await platform.invokeMethod<String>('getLaunchAction');
+      final action = await platform.invokeMethod<String>('getLaunchAction');
       if (action != 'com.manik.silenttimer.CHOOSE_DURATION') return;
 
       await platform.invokeMethod<bool>('clearLaunchAction');
       if (!mounted) return;
 
-      _handlingTileLaunch = true;
-      try {
-        final selectedMinutes = await showModalBottomSheet<int>(
-          context: context,
-          showDragHandle: true,
-          isScrollControlled: false,
-          builder: (sheetContext) {
-            final options = <int>[5, 15, 30, 60, 120, 480];
-            return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(8, 4, 8, 12),
-                      child: Text(
-                        'Start Silent Timer',
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                        ),
+      final selectedMinutes = await showModalBottomSheet<int>(
+        context: context,
+        backgroundColor:
+            isDark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        builder: (sheetContext) {
+          const options = <int>[5, 15, 30, 60, 120, 480];
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sheetHandle(),
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text(
+                      'Start Silent Timer',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                        color: textPrimary,
                       ),
                     ),
-                    ...options.map((minutes) {
-                      final label = durationLabel(minutes);
-                      return ListTile(
-                        leading: const Icon(Icons.timer_outlined),
-                        title: Text(label),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => Navigator.pop(sheetContext, minutes),
-                      );
-                    }),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Material(
+                      color: surfaceColor,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (int i = 0; i < options.length; i++) ...[
+                            if (i > 0)
+                              Divider(
+                                height: 0.5,
+                                thickness: 0.5,
+                                indent: 16,
+                                color: hairlineColor.withValues(alpha: 0.55),
+                              ),
+                            InkWell(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                Navigator.pop(sheetContext, options[i]);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      _formatDurationLabel(options[i]),
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w500,
+                                        color: textPrimary,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 20,
+                                      color: textSecondary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            );
-          },
-        );
+            ),
+          );
+        },
+      );
 
-        if (selectedMinutes != null && mounted) {
-          await startTimer(selectedMinutes);
-        }
-      } finally {
-        _handlingTileLaunch = false;
+      if (selectedMinutes != null && mounted) {
+        await startTimer(selectedMinutes);
       }
     } on MissingPluginException {
-      _handlingTileLaunch = false;
+      // Ignored on platforms without Quick Settings tile integration.
     } on PlatformException {
+      // Ignored if launch intent action could not be read.
+    } finally {
       _handlingTileLaunch = false;
     }
   }
@@ -332,25 +459,16 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     super.dispose();
   }
 
-  Future<bool> _invokeBoolOr(String method, bool fallback) async {
-    try {
-      return await platform.invokeMethod<bool>(method) ?? fallback;
-    } on MissingPluginException {
-      return fallback;
-    } on PlatformException {
-      return fallback;
-    }
-  }
-
   Future<void> checkPermission() async {
     try {
       final granted =
           await platform.invokeMethod<bool>('hasPermission') ?? false;
-      final exactAlarms = await _invokeBoolOr('canScheduleExactAlarms', true);
+      final exactAlarms =
+          await _invokePrefsOr<bool>('canScheduleExactAlarms', true);
       final notifications =
-          await _invokeBoolOr('hasNotificationPermission', true);
+          await _invokePrefsOr<bool>('hasNotificationPermission', true);
       final batteryUnrestricted =
-          await _invokeBoolOr('isIgnoringBatteryOptimizations', true);
+          await _invokePrefsOr<bool>('isIgnoringBatteryOptimizations', true);
 
       if (!mounted) return;
       setState(() {
@@ -361,7 +479,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         if (!granted) {
           status = 'Permission required to change sound mode';
         } else if (remainingSeconds == 0) {
-          status = 'Ready when you are';
+          status = 'Tap a duration';
         }
       });
     } on MissingPluginException {
@@ -377,18 +495,34 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     try {
       final milliseconds =
           await platform.invokeMethod<int>('getRemainingTime') ?? 0;
+      int knownTotal = totalDurationMs;
+      if (milliseconds > 0 && knownTotal <= 0) {
+        try {
+          knownTotal =
+              await platform.invokeMethod<int>('getTotalDurationMs') ?? 0;
+        } catch (_) {
+          // Optional visual ring scale only.
+        }
+      }
       if (!mounted) return;
       final seconds = (milliseconds / 1000).ceil();
       final wasActive = remainingSeconds > 0;
       setState(() {
+        remainingMs = milliseconds;
         remainingSeconds = seconds;
         if (seconds > 0) {
-          status = 'Your quiet time is in progress';
+          if (knownTotal > totalDurationMs) {
+            totalDurationMs = knownTotal;
+          }
+          if (totalDurationMs < milliseconds) {
+            totalDurationMs = milliseconds;
+          }
+          status = 'Restores at ${_formatEndTime(seconds)}';
         } else if (wasActive && hasPermission) {
-          status = 'Timer finished; sound mode restored';
-        } else if (hasPermission &&
-            status == 'Checking permission...') {
-          status = 'Ready when you are';
+          totalDurationMs = 0;
+          status = 'Sound mode restored';
+        } else if (hasPermission && status == 'Checking permission...') {
+          status = 'Tap a duration';
         }
       });
       _syncUiTicker();
@@ -400,6 +534,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   }
 
   Future<void> _openNativeSettings(String method, String errorText) async {
+    HapticFeedback.lightImpact();
     try {
       await platform.invokeMethod(method);
     } on PlatformException {
@@ -413,17 +548,8 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         'Could not open permission settings',
       );
 
-  Future<void> openExactAlarmSettings() => _openNativeSettings(
-        'openExactAlarmSettings',
-        'Could not open alarm settings',
-      );
-
-  Future<void> openBatterySettings() => _openNativeSettings(
-        'openBatteryOptimizationSettings',
-        'Could not open battery settings',
-      );
-
   Future<void> requestNotificationPermission() async {
+    HapticFeedback.lightImpact();
     try {
       await platform.invokeMethod('requestNotificationPermission');
     } on PlatformException {
@@ -433,10 +559,12 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
 
   Future<void> startTimer(int minutes) async {
     if (minutes < 1 || minutes > 1440) {
+      HapticFeedback.vibrate();
       setState(() => status = 'Choose between 1 and 1440 minutes');
       return;
     }
 
+    HapticFeedback.mediumImpact();
     if (!hasNotificationPermission && !_askedNotificationOnce) {
       _askedNotificationOnce = true;
       await requestNotificationPermission();
@@ -452,20 +580,22 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
 
       if (!mounted) return;
       if (started) {
-        await refreshCountdown();
-        if (!mounted) return;
-        setState(() => status = 'Your quiet time is in progress');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Timer started for ${durationLabel(minutes)}'),
-          ),
-        );
+        setState(() => totalDurationMs = minutes * 60 * 1000);
       } else {
         setState(() => status = 'Grant access in Settings, then try again');
       }
 
       await checkPermission();
       await refreshCountdown();
+      if (!mounted || !started) return;
+
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Timer started for ${_formatDurationLabel(minutes)}'),
+          ),
+        );
     } on PlatformException catch (e) {
       if (!mounted) return;
       setState(
@@ -479,15 +609,18 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   Future<void> stopTimer() async {
     if (busy) return;
 
+    HapticFeedback.mediumImpact();
     setState(() => busy = true);
     try {
       final stopped = await platform.invokeMethod<bool>('stopTimer') ?? false;
       if (!mounted) return;
 
+      setState(() => totalDurationMs = 0);
       await refreshCountdown();
       if (!mounted) return;
 
       setState(() {
+        remainingMs = 0;
         remainingSeconds = 0;
         status = stopped
             ? 'Timer stopped; previous sound mode restored'
@@ -495,13 +628,17 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
       });
       _syncUiTicker();
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            stopped ? 'Timer stopped' : 'Check sound mode access in Settings',
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              stopped
+                  ? 'Timer stopped'
+                  : 'Check sound mode access in Settings',
+            ),
           ),
-        ),
-      );
+        );
     } on PlatformException catch (e) {
       if (!mounted) return;
       setState(() => status = 'Error: ${e.message ?? 'Unable to stop timer'}');
@@ -510,16 +647,12 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     }
   }
 
-  void updateCustomMinutes(String value) {
-    final parsed = int.tryParse(value.trim());
-    setState(() => customMinutes = parsed ?? 0);
-  }
-
-  String durationLabel(int minutes) {
-    if (minutes < 60) return '$minutes min';
-    if (minutes == 60) return '1 hour';
-    if (minutes % 60 == 0) return '${minutes ~/ 60} hours';
-    return '$minutes min';
+  String _shortDurationLabel(int minutes) {
+    if (minutes < 60) return '${minutes}m';
+    final hours = minutes ~/ 60;
+    final rem = minutes % 60;
+    if (rem == 0) return '${hours}h';
+    return '${hours}h ${rem}m';
   }
 
   String formatTime(int totalSeconds) {
@@ -535,322 +668,410 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         '${seconds.toString().padLeft(2, '0')}';
   }
 
-  Future<void> showThemeSettings() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: panelColor,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Appearance',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                Text('Choose how Silent Timer looks.', style: TextStyle(color: muted)),
-                const SizedBox(height: 16),
-                _themeOption(
-                  context: sheetContext,
-                  mode: ThemeMode.light,
-                  title: 'Day mode',
-                  subtitle: 'White and soft blue',
-                  icon: Icons.light_mode_rounded,
-                ),
-                _themeOption(
-                  context: sheetContext,
-                  mode: ThemeMode.dark,
-                  title: 'Dark mode',
-                  subtitle: 'Pure black and electric blue',
-                  icon: Icons.dark_mode_rounded,
-                ),
-                _themeOption(
-                  context: sheetContext,
-                  mode: ThemeMode.system,
-                  title: 'System default',
-                  subtitle: 'Follow your phone theme',
-                  icon: Icons.settings_suggest_rounded,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+  String _formatEndTime(int secondsFromNow) {
+    final end = DateTime.now().add(Duration(seconds: secondsFromNow));
+    return MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(end),
     );
   }
 
-  Widget _themeOption({
-    required BuildContext context,
-    required ThemeMode mode,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-  }) {
-    final selected = widget.themeMode == mode;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      leading: Icon(icon, color: selected ? accent : muted),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-      subtitle: Text(subtitle),
-      trailing: selected
-          ? Icon(Icons.check_circle_rounded, color: accent)
-          : const Icon(Icons.circle_outlined),
-      onTap: () {
-        widget.onThemeModeChanged(mode);
-        Navigator.pop(context);
-      },
+  double get _ringProgress {
+    if (remainingSeconds <= 0) return 0;
+    if (totalDurationMs <= 0) return 1;
+    return (remainingMs / totalDurationMs).clamp(0.0, 1.0);
+  }
+
+  Future<void> showSettings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _SettingsSheet(
+        initialThemeMode: widget.themeMode,
+        initialLayoutStyle: widget.layoutStyle,
+        initialExtraPreset: widget.extraPresetMinutes,
+        onThemeModeChanged: widget.onThemeModeChanged,
+        onLayoutStyleChanged: widget.onLayoutStyleChanged,
+        onExtraPresetChanged: widget.onExtraPresetChanged,
+      ),
     );
+  }
+
+  Widget _primaryButton({
+    required String label,
+    required VoidCallback? onPressed,
+    double radius = 14,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: CupertinoButton(
+        color: iosBlue,
+        disabledColor: iosBlue.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(radius),
+        padding: EdgeInsets.symmetric(vertical: radius >= 24 ? 15 : 14),
+        onPressed: onPressed,
+        child: Text(
+          label,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: radius >= 24 ? 15.5 : 15,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stopButton(String label, {bool expand = false}) {
+    final button = TextButton(
+      onPressed: busy ? null : stopTimer,
+      style: TextButton.styleFrom(
+        backgroundColor: iosRed.withValues(alpha: 0.14),
+        foregroundColor: iosRed,
+        padding: EdgeInsets.symmetric(
+          horizontal: 28,
+          vertical: expand ? 15 : 12,
+        ),
+        shape: const StadiumBorder(),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: expand ? 15.5 : 15,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+    return expand ? SizedBox(width: double.infinity, child: button) : button;
   }
 
   Widget _buildHeader() {
+    final dotColor = hasPermission ? iosGreen : iosOrange;
+    final badgeText = hasPermission
+        ? 'Vibration · DND Off'
+        : 'Sound access required';
+
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: accent.withValues(alpha: 0.13),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Icon(Icons.timer_rounded, color: accent, size: 27),
-        ),
-        const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Silent Timer',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-              ),
               Text(
-                'YOUR PEACEFUL SPACE',
+                'Silent Timer',
                 style: TextStyle(
-                  color: muted,
-                  fontSize: 10,
-                  letterSpacing: 1.5,
+                  fontSize: 28,
                   fontWeight: FontWeight.w700,
+                  letterSpacing: -0.6,
+                  color: textPrimary,
                 ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: dotColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    badgeText,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: textSecondary,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-        IconButton(
-          tooltip: 'Appearance settings',
-          onPressed: showThemeSettings,
-          icon: const Icon(Icons.palette_outlined),
+        Material(
+          color: surfaceColor,
+          shape: CircleBorder(
+            side: BorderSide(
+              color: hairlineColor.withValues(alpha: 0.45),
+              width: 0.5,
+            ),
+          ),
+          child: IconButton(
+            tooltip: 'Settings',
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              showSettings();
+            },
+            icon: Icon(
+              Icons.settings_outlined,
+              size: 20,
+              color: textPrimary,
+            ),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildBackgroundFixes() {
-    final actions = <Widget>[];
-    if (!ignoringBatteryOptimizations) {
-      actions.add(
-        ActionChip(
-          avatar: Icon(Icons.battery_saver_rounded, size: 16, color: accent),
-          label: const Text('Allow background running'),
-          onPressed: openBatterySettings,
+  Widget _buildTimerDial() {
+    final active = remainingSeconds > 0;
+
+    return Column(
+      children: [
+        SizedBox(
+          width: 224,
+          height: 224,
+          child: CustomPaint(
+            painter: _CupertinoRingPainter(
+              progress: _ringProgress,
+              trackColor: textPrimary.withValues(alpha: isDark ? 0.12 : 0.08),
+              arcColor: iosBlue,
+            ),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      active ? formatTime(remainingSeconds) : 'Ready',
+                      style: TextStyle(
+                        fontSize: active
+                            ? (remainingSeconds >= 3600 ? 38 : 48)
+                            : 40,
+                        fontWeight: FontWeight.w300,
+                        letterSpacing: -1.0,
+                        height: 1.05,
+                        color: textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      status,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: textSecondary,
+                        height: 1.25,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-      );
+        if (active) ...[
+          const SizedBox(height: 20),
+          _stopButton('Stop Timer'),
+        ],
+        if (!hasPermission) ...[
+          const SizedBox(height: 20),
+          _primaryButton(
+            label: 'Grant sound mode access',
+            onPressed: openSettings,
+          ),
+        ] else
+          _buildBackgroundHelpers(),
+      ],
+    );
+  }
+
+  Widget _buildBackgroundHelpers() {
+    final helpers = <({IconData icon, String label, VoidCallback onTap})>[];
+    if (!ignoringBatteryOptimizations) {
+      helpers.add((
+        icon: Icons.battery_saver_rounded,
+        label: 'Allow background running',
+        onTap: () => _openNativeSettings(
+          'openBatteryOptimizationSettings',
+          'Could not open battery settings',
+        ),
+      ));
     }
     if (!canExactAlarms) {
-      actions.add(
-        ActionChip(
-          avatar: Icon(Icons.alarm_rounded, size: 16, color: accent),
-          label: const Text('Allow exact alarms'),
-          onPressed: openExactAlarmSettings,
+      helpers.add((
+        icon: Icons.alarm_rounded,
+        label: 'Allow exact alarms',
+        onTap: () => _openNativeSettings(
+          'openExactAlarmSettings',
+          'Could not open alarm settings',
         ),
-      );
+      ));
     }
     if (!hasNotificationPermission) {
-      actions.add(
-        ActionChip(
-          avatar: Icon(Icons.notifications_active_outlined, size: 16, color: accent),
-          label: const Text('Show timer notification'),
-          onPressed: requestNotificationPermission,
-        ),
-      );
+      helpers.add((
+        icon: Icons.notifications_none_rounded,
+        label: 'Show timer notification',
+        onTap: requestNotificationPermission,
+      ));
     }
-    if (actions.isEmpty) return const SizedBox.shrink();
+    if (helpers.isEmpty) return const SizedBox.shrink();
 
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.only(top: 16),
       child: Wrap(
         alignment: WrapAlignment.center,
         spacing: 8,
         runSpacing: 8,
-        children: actions,
-      ),
-    );
-  }
-
-  Widget _buildTimerCard() {
-    final active = remainingSeconds > 0;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
-        child: Column(
-          children: [
-            Container(
-              width: 62,
-              height: 62,
+        children: helpers.map((item) {
+          return InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: item.onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.13),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                active ? Icons.vibration_rounded : Icons.spa_rounded,
-                size: 30,
-                color: accent,
-              ),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              active ? 'QUIET TIME IN PROGRESS' : 'READY FOR SOME QUIET?',
-              style: TextStyle(
-                color: muted,
-                fontSize: 11,
-                letterSpacing: 1.35,
-                fontWeight: FontWeight.w700,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              active ? formatTime(remainingSeconds) : 'Ready',
-              style: TextStyle(
-                fontSize: active ? 48 : 34,
-                height: 1.15,
-                letterSpacing: active ? 1 : 0,
-                fontWeight: FontWeight.w800,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            if (active) ...[
-              const SizedBox(height: 5),
-              Text('remaining', style: TextStyle(color: muted)),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: busy ? null : stopTimer,
-                  icon: const Icon(Icons.stop_circle_outlined),
-                  label: const Text('Stop Timer'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.redAccent,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    side: const BorderSide(color: Colors.redAccent),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
+                color: surfaceColor,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: hairlineColor.withValues(alpha: 0.45),
+                  width: 0.5,
                 ),
-              ),
-            ],
-            const SizedBox(height: 18),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF071923)
-                    : const Color(0xFFEDF4FF),
-                borderRadius: BorderRadius.circular(30),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.vibration_rounded, size: 16, color: accent),
+                  Icon(item.icon, size: 14, color: iosBlue),
                   const SizedBox(width: 6),
                   Text(
-                    'Vibration mode',
+                    item.label,
                     style: TextStyle(
-                      color: accent,
                       fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Container(width: 1, height: 14, color: accent.withValues(alpha: 0.4)),
-                  const SizedBox(width: 12),
-                  Icon(Icons.do_not_disturb_off_rounded, size: 16, color: accent),
-                  const SizedBox(width: 5),
-                  Text(
-                    'DND OFF',
-                    style: TextStyle(
-                      color: accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w500,
+                      color: textPrimary,
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            Text(status, textAlign: TextAlign.center, style: TextStyle(color: muted)),
-            if (!hasPermission) ...[
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: openSettings,
-                  icon: const Icon(Icons.settings_rounded),
-                  label: const Text('Grant sound mode access'),
-                ),
-              ),
-            ] else
-              _buildBackgroundFixes(),
-          ],
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildSegmentedControl() {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: segmentTrackColor,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Row(
+        children: [
+          _segmentButton(label: 'Quick', index: 0),
+          _segmentButton(label: 'Custom', index: 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _segmentButton({required String label, required int index}) {
+    final selected = selectedTab == index;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          if (selected) return;
+          HapticFeedback.selectionClick();
+          setState(() => selectedTab = index);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? segmentThumbColor : Colors.transparent,
+            borderRadius: BorderRadius.circular(8.5),
+            boxShadow: selected && !isDark
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? textPrimary : textSecondary,
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildSectionHeader(String title, String subtitle) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 4),
-        Text(subtitle, style: TextStyle(color: muted, fontSize: 13)),
-      ],
-    );
-  }
-
-  Widget _buildDurationCard(int minutes) {
-    final label = durationLabel(minutes);
-    final icon = minutes < 30
-        ? Icons.bolt_rounded
-        : minutes < 60
-            ? Icons.schedule_rounded
-            : Icons.hourglass_bottom_rounded;
-    return InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: busy || !hasPermission ? null : () => startTimer(minutes),
-      child: Opacity(
-        opacity: busy || !hasPermission ? 0.5 : 1,
+  Widget _buildQuickGridButton({
+    required String label,
+    required VoidCallback? onTap,
+    required bool disabled,
+    bool isCustomPreset = false,
+  }) {
+    return Material(
+      color: surfaceColor,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 15),
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: panelColor,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: isDark
-                  ? const Color(0xFF18364A)
-                  : const Color(0xFFE2EAF8),
+              color: isCustomPreset
+                  ? iosBlue.withValues(alpha: 0.55)
+                  : hairlineColor.withValues(alpha: 0.45),
+              width: isCustomPreset ? 0.9 : 0.5,
             ),
           ),
-          child: Column(
+          child: Stack(
             children: [
-              Icon(icon, color: accent, size: 22),
-              const SizedBox(height: 9),
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+              Center(
+                child: Opacity(
+                  opacity: disabled ? 0.42 : 1,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: isCustomPreset ? iosBlue : textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (isCustomPreset)
+                Positioned(
+                  top: 7,
+                  right: 7,
+                  child: Container(
+                    width: 5,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: iosBlue.withValues(alpha: disabled ? 0.42 : 0.9),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -859,119 +1080,492 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   }
 
   Widget _buildQuickTab() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final disabled = busy || !hasPermission;
+    final extra = widget.extraPresetMinutes;
+    return GridView.count(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      crossAxisCount: 3,
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 1.9,
       children: [
-        _buildSectionHeader('Quick duration', 'Pick a preset and get back to it.'),
-        const SizedBox(height: 14),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: durations.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            mainAxisExtent: 92,
+        ..._defaultDurations.map(
+          (minutes) => _buildQuickGridButton(
+            label: _formatDurationLabel(minutes),
+            onTap: disabled ? null : () => startTimer(minutes),
+            disabled: disabled,
           ),
-          itemBuilder: (_, index) => _buildDurationCard(durations[index]),
         ),
-        const SizedBox(height: 16),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: () => setState(() => selectedTab = 1),
-            icon: const Icon(Icons.tune_rounded),
-            label: const Text('Set a custom duration'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 15),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        if (extra > 0)
+          _buildQuickGridButton(
+            label: _formatDurationLabel(extra),
+            isCustomPreset: true,
+            onTap: disabled ? null : () => startTimer(extra),
+            disabled: disabled,
+          )
+        else
+          Material(
+            color: surfaceColor,
+            borderRadius: BorderRadius.circular(14),
+            child: Semantics(
+              label: 'Custom duration',
+              button: true,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => selectedTab = 1);
+                },
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: hairlineColor.withValues(alpha: 0.45),
+                      width: 0.5,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.more_horiz_rounded,
+                    size: 22,
+                    color: textSecondary,
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
       ],
     );
   }
 
   Widget _buildCustomTab() {
     final valid = customMinutes >= 1 && customMinutes <= 1440;
+    final disabled = busy || !hasPermission || !valid;
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSectionHeader('Custom duration', 'Set any time from 1 minute to 24 hours.'),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: customMinutesController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  textAlign: TextAlign.center,
-                  decoration: const InputDecoration(
-                    labelText: 'Duration in minutes',
-                    hintText: 'For example, 45',
-                    suffixText: 'min',
-                  ),
-                  onChanged: updateCustomMinutes,
+        Container(
+          decoration: BoxDecoration(
+            color: surfaceColor,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: hairlineColor.withValues(alpha: 0.45),
+              width: 0.5,
+            ),
+          ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Row(
+                  children: [
+                    Text(
+                      'Minutes',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: textPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        controller: customMinutesController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                          color: textPrimary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: '1–1440',
+                          hintStyle: TextStyle(color: textSecondary),
+                          suffixText: ' min',
+                          suffixStyle: TextStyle(
+                            color: textSecondary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        onChanged: (value) => setState(
+                          () => customMinutes = int.tryParse(value.trim()) ?? 0,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 14),
-                Wrap(
+              ),
+              Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: 16,
+                color: hairlineColor.withValues(alpha: 0.55),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                child: Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [10, 20, 45, 90, 180].map((minutes) {
-                    return ActionChip(
-                      label: Text('$minutes min'),
-                      onPressed: () {
+                    return _buildChoiceChip(
+                      label: '$minutes min',
+                      selected: customMinutes == minutes,
+                      compact: true,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
                         customMinutesController.text = '$minutes';
                         setState(() => customMinutes = minutes);
                       },
                     );
                   }).toList(),
                 ),
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  onPressed: busy || !hasPermission || !valid
-                      ? null
-                      : () => startTimer(customMinutes),
-                  icon: const Icon(Icons.timer_rounded),
-                  label: Text(
-                    valid ? 'Start ${durationLabel(customMinutes)}' : 'Enter valid time',
-                  ),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                  ),
-                ),
-                if (!valid) ...[
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Enter a whole number between 1 and 1440.',
-                    style: TextStyle(color: Colors.red),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ],
-            ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _primaryButton(
+          label: valid
+              ? 'Start ${_formatDurationLabel(customMinutes)}'
+              : 'Enter valid time',
+          onPressed: disabled ? null : () => startTimer(customMinutes),
+        ),
+        if (!valid) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Enter a whole number between 1 and 1440.',
+            style: TextStyle(color: iosRed, fontSize: 12.5),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFooter() {
+    return Column(
+      children: [
+        Text(
+          'Restores your previous sound mode automatically, even when locked.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: textSecondary,
+            fontSize: 12,
+            height: 1.35,
+          ),
+        ),
+        const SizedBox(height: 4),
+        TextButton(
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            initialize();
+          },
+          style: TextButton.styleFrom(
+            foregroundColor: iosBlue,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text(
+            'Refresh status',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildBottomInfo() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildClockLayout() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(Icons.check_circle_outline_rounded, color: accent, size: 20),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(
-            'When the timer ends, your previous sound mode is restored automatically, even in the background.',
-            style: TextStyle(color: muted, fontSize: 12, height: 1.4),
+        _buildHeader(),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 22),
+          child: _buildTimerDial(),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildSegmentedControl(),
+            const SizedBox(height: 14),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 160),
+              child: KeyedSubtree(
+                key: ValueKey(selectedTab),
+                child: selectedTab == 0 ? _buildQuickTab() : _buildCustomTab(),
+              ),
+            ),
+            const SizedBox(height: 22),
+            _buildFooter(),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMinimalHero() {
+    final active = remainingSeconds > 0;
+    final kicker = !hasPermission
+        ? 'PERMISSION REQUIRED'
+        : (active ? 'QUIET TIME ACTIVE' : 'VIBRATION ONLY');
+    final kickerColor = !hasPermission
+        ? iosOrange
+        : (active ? iosBlue : textSecondary);
+    final caption = active
+        ? status
+        : (!hasPermission
+            ? 'Allow sound mode access below'
+            : (status == 'Tap a duration'
+                ? 'Select a duration below'
+                : status));
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          kicker,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 1.4,
+            color: kickerColor,
           ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          active ? formatTime(remainingSeconds) : 'Ready',
+          style: TextStyle(
+            fontSize: active ? (remainingSeconds >= 3600 ? 52 : 68) : 60,
+            fontWeight: FontWeight.w200,
+            letterSpacing: -2.0,
+            height: 1.0,
+            color: textPrimary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        if (active) ...[
+          const SizedBox(height: 20),
+          SizedBox(
+            width: 220,
+            height: 4,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: Container(
+                color: textPrimary.withValues(alpha: isDark ? 0.14 : 0.08),
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: _ringProgress,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: iosBlue,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 14),
+        Text(
+          caption,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+            color: textSecondary,
+            height: 1.3,
+          ),
+        ),
+        if (hasPermission) _buildBackgroundHelpers(),
+      ],
+    );
+  }
+
+  Widget _buildChoiceChip({
+    required String label,
+    required bool selected,
+    required VoidCallback? onTap,
+    bool isExtra = false,
+    bool compact = false,
+  }) {
+    final radius = compact ? 18.0 : 22.0;
+    return Material(
+      color: selected
+          ? iosBlue.withValues(alpha: 0.14)
+          : (compact ? Colors.transparent : surfaceColor),
+      borderRadius: BorderRadius.circular(radius),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(radius),
+        onTap: onTap,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 14,
+            vertical: compact ? 6 : 9,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: selected
+                  ? iosBlue
+                  : (isExtra
+                      ? iosBlue.withValues(alpha: 0.45)
+                      : hairlineColor.withValues(alpha: compact ? 0.55 : 0.5)),
+              width: selected ? (compact ? 0.8 : 1.1) : 0.7,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isExtra) ...[
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: iosBlue,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: compact ? 13 : 13.5,
+                  fontWeight: selected && !compact
+                      ? FontWeight.w600
+                      : FontWeight.w500,
+                  color: selected ? iosBlue : textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMinimalControls() {
+    final active = remainingSeconds > 0;
+    if (!hasPermission) {
+      return _primaryButton(
+        label: 'Grant sound mode access',
+        onPressed: openSettings,
+        radius: 28,
+      );
+    }
+
+    if (active) {
+      return _stopButton('Stop & Restore Sound', expand: true);
+    }
+
+    if (selectedTab == 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                setState(() => selectedTab = 0);
+              },
+              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 13),
+              label: const Text(
+                'Quick presets',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: iosBlue,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildCustomTab(),
+        ],
+      );
+    }
+
+    final extra = widget.extraPresetMinutes;
+    final presets = <int>[..._defaultDurations, if (extra > 0) extra];
+    final effectiveMinutes =
+        presets.contains(selectedMinimalMinutes) ? selectedMinimalMinutes : 15;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ...presets.map(
+              (minutes) => _buildChoiceChip(
+                label: _shortDurationLabel(minutes),
+                selected: effectiveMinutes == minutes,
+                isExtra: minutes == extra,
+                onTap: busy
+                    ? null
+                    : () {
+                        HapticFeedback.selectionClick();
+                        setState(() => selectedMinimalMinutes = minutes);
+                      },
+              ),
+            ),
+            _buildChoiceChip(
+              label: 'Custom',
+              selected: false,
+              onTap: busy
+                  ? null
+                  : () {
+                      HapticFeedback.selectionClick();
+                      setState(() => selectedTab = 1);
+                    },
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        _primaryButton(
+          label: 'Start ${_formatDurationLabel(effectiveMinutes)}',
+          onPressed: busy ? null : () => startTimer(effectiveMinutes),
+          radius: 28,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMinimalLayout() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHeader(),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 32),
+          child: _buildMinimalHero(),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildMinimalControls(),
+            const SizedBox(height: 22),
+            _buildFooter(),
+          ],
         ),
       ],
     );
@@ -981,99 +1575,613 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-          children: [
-            _buildHeader(),
-            const SizedBox(height: 22),
-            _buildTimerCard(),
-            const SizedBox(height: 26),
-            Row(
-              children: [
-                Expanded(
-                  child: _TabChoice(
-                    title: 'Quick',
-                    icon: Icons.bolt_rounded,
-                    selected: selectedTab == 0,
-                    onTap: () => setState(() => selectedTab = 0),
-                  ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: constraints.maxHeight - 34,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _TabChoice(
-                    title: 'Custom',
-                    icon: Icons.tune_rounded,
-                    selected: selectedTab == 1,
-                    onTap: () => setState(() => selectedTab = 1),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: KeyedSubtree(
-                key: ValueKey(selectedTab),
-                child: selectedTab == 0 ? _buildQuickTab() : _buildCustomTab(),
+                child: widget.layoutStyle == LayoutStyle.minimal
+                    ? _buildMinimalLayout()
+                    : _buildClockLayout(),
               ),
-            ),
-            const SizedBox(height: 24),
-            _buildBottomInfo(),
-            const SizedBox(height: 10),
-            Center(
-              child: TextButton.icon(
-                onPressed: initialize,
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Refresh status'),
-              ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _TabChoice extends StatelessWidget {
-  const _TabChoice({
-    required this.title,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
+class _CupertinoRingPainter extends CustomPainter {
+  const _CupertinoRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.arcColor,
   });
 
-  final String title;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
+  final double progress;
+  final Color trackColor;
+  final Color arcColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) / 2) - 4;
+
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    if (progress > 0) {
+      final arcPaint = Paint()
+        ..color = arcColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round;
+
+      final sweep = 2 * math.pi * progress;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        -math.pi / 2,
+        sweep,
+        false,
+        arcPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CupertinoRingPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.trackColor != trackColor ||
+        oldDelegate.arcColor != arcColor;
+  }
+}
+
+class _SettingsSheet extends StatefulWidget {
+  const _SettingsSheet({
+    required this.initialThemeMode,
+    required this.initialLayoutStyle,
+    required this.initialExtraPreset,
+    required this.onThemeModeChanged,
+    required this.onLayoutStyleChanged,
+    required this.onExtraPresetChanged,
+  });
+
+  final ThemeMode initialThemeMode;
+  final LayoutStyle initialLayoutStyle;
+  final int initialExtraPreset;
+  final ValueChanged<ThemeMode> onThemeModeChanged;
+  final ValueChanged<LayoutStyle> onLayoutStyleChanged;
+  final ValueChanged<int> onExtraPresetChanged;
+
+  @override
+  State<_SettingsSheet> createState() => _SettingsSheetState();
+}
+
+class _SettingsSheetState extends State<_SettingsSheet> {
+  late ThemeMode _themeMode;
+  late LayoutStyle _layoutStyle;
+  late int _extraPreset;
+  late final TextEditingController _presetController;
+  String? _presetError;
+  bool _presetSavedNotice = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _themeMode = widget.initialThemeMode;
+    _layoutStyle = widget.initialLayoutStyle;
+    _extraPreset = widget.initialExtraPreset;
+    _presetController = TextEditingController(
+      text: _extraPreset > 0 ? '$_extraPreset' : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _presetController.dispose();
+    super.dispose();
+  }
+
+  void _applyExtraPreset(int minutes, {bool showSaved = false}) {
+    widget.onExtraPresetChanged(minutes);
+    setState(() {
+      _extraPreset = minutes;
+      _presetError = null;
+      _presetSavedNotice = showSaved;
+    });
+    FocusScope.of(context).unfocus();
+  }
+
+  void _saveExtraPreset() {
+    final raw = _presetController.text.trim();
+    if (raw.isEmpty) {
+      HapticFeedback.mediumImpact();
+      _applyExtraPreset(0);
+      return;
+    }
+
+    final parsed = int.tryParse(raw);
+    if (parsed == null || parsed < 1 || parsed > 1440) {
+      HapticFeedback.vibrate();
+      setState(() {
+        _presetError = 'Enter a whole number between 1 and 1440.';
+        _presetSavedNotice = false;
+      });
+      return;
+    }
+    if (_defaultDurations.contains(parsed)) {
+      HapticFeedback.vibrate();
+      setState(() {
+        _presetError =
+            '${_formatDurationLabel(parsed)} is already a default preset.';
+        _presetSavedNotice = false;
+      });
+      return;
+    }
+
+    HapticFeedback.mediumImpact();
+    _applyExtraPreset(parsed, showSaved: true);
+  }
+
+  void _clearExtraPreset() {
+    HapticFeedback.mediumImpact();
+    _presetController.clear();
+    _applyExtraPreset(0);
+  }
+
+  Widget _sectionLabel(String label) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.8,
+          color: Color(0xFF8E8E93),
+        ),
+      ),
+    );
+  }
+
+  Widget _sheetActionButton(
+    String label, {
+    required Color bg,
+    required Color fg,
+    required VoidCallback onPressed,
+    double horizontal = 14,
+  }) {
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        backgroundColor: bg,
+        foregroundColor: fg,
+        padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 10),
+        minimumSize: Size.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final accent = dark ? const Color(0xFF00BFFF) : const Color(0xFF3478F6);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
+    final colors = Theme.of(context).colorScheme;
+    final sheetDark = colors.brightness == Brightness.dark;
+    final sheetBg =
+        sheetDark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7);
+    final cardBg = sheetDark ? const Color(0xFF2C2C2E) : Colors.white;
+    final titleColor = colors.onSurface;
+    final sheetBlue = colors.primary;
+    final sheetRed = colors.error;
+    const sheetGreen = Color(0xFF30D158);
+    const textSecondary = Color(0xFF8E8E93);
+    final sheetHairline =
+        sheetDark ? const Color(0xFF38383A) : const Color(0xFFC6C6C8);
+    final fieldBg =
+        sheetDark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7);
+
+    final layoutOptions = [
+      (
+        style: LayoutStyle.clock,
+        title: 'Cupertino Clock',
+        subtitle: 'Thin progress ring & preset grid',
+        icon: Icons.timer_outlined,
+      ),
+      (
+        style: LayoutStyle.minimal,
+        title: 'Minimalist Control',
+        subtitle: 'Whitespace focus & thumb-zone pills',
+        icon: Icons.tune_rounded,
+      ),
+    ];
+
+    final themeOptions = [
+      (
+        mode: ThemeMode.light,
+        label: 'Light',
+        icon: Icons.wb_sunny_outlined,
+      ),
+      (
+        mode: ThemeMode.dark,
+        label: 'OLED Dark',
+        icon: Icons.nightlight_outlined,
+      ),
+      (
+        mode: ThemeMode.system,
+        label: 'System',
+        icon: Icons.brightness_6_outlined,
+      ),
+    ];
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 13),
         decoration: BoxDecoration(
-          color: selected
-              ? accent.withValues(alpha: dark ? 0.16 : 0.10)
-              : (dark ? const Color(0xFF0C0C0F) : Colors.white),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: selected
-                ? accent
-                : (dark ? const Color(0xFF18364A) : const Color(0xFFE2EAF8)),
-          ),
+          color: sheetBg,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 19, color: selected ? accent : null),
-            const SizedBox(width: 7),
-            Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: selected ? accent : null)),
-          ],
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 10, 14, 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _sheetHandle(),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Text(
+                          'Settings',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                            color: titleColor,
+                          ),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            Navigator.pop(context);
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor: sheetBlue,
+                            minimumSize: Size.zero,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Done',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _sectionLabel('LAYOUT'),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Material(
+                          color: cardBg,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (int i = 0; i < layoutOptions.length; i++) ...[
+                                if (i > 0)
+                                  Divider(
+                                    height: 0.5,
+                                    thickness: 0.5,
+                                    indent: 48,
+                                    color: sheetHairline.withValues(alpha: 0.55),
+                                  ),
+                                InkWell(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    final chosen = layoutOptions[i].style;
+                                    widget.onLayoutStyleChanged(chosen);
+                                    setState(() => _layoutStyle = chosen);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          layoutOptions[i].icon,
+                                          size: 20,
+                                          color: _layoutStyle ==
+                                                  layoutOptions[i].style
+                                              ? sheetBlue
+                                              : textSecondary,
+                                        ),
+                                        const SizedBox(width: 14),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                layoutOptions[i].title,
+                                                style: TextStyle(
+                                                  fontSize: 15.5,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: titleColor,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 1),
+                                              Text(
+                                                layoutOptions[i].subtitle,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: textSecondary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        if (_layoutStyle ==
+                                            layoutOptions[i].style)
+                                          Icon(
+                                            Icons.check_rounded,
+                                            size: 20,
+                                            color: sheetBlue,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      _sectionLabel('APPEARANCE'),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: themeOptions.map((item) {
+                            final selected = _themeMode == item.mode;
+                            return Expanded(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  widget.onThemeModeChanged(item.mode);
+                                  setState(() => _themeMode = item.mode);
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                    horizontal: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? sheetBlue.withValues(alpha: 0.14)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: selected
+                                        ? Border.all(
+                                            color: sheetBlue.withValues(
+                                              alpha: 0.55,
+                                            ),
+                                            width: 0.8,
+                                          )
+                                        : null,
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        item.icon,
+                                        size: 16,
+                                        color: selected
+                                            ? sheetBlue
+                                            : textSecondary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          item.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                            color: selected
+                                                ? sheetBlue
+                                                : titleColor,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          _sectionLabel('EXTRA QUICK PRESET'),
+                          const Spacer(),
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(6, 0, 6, 8),
+                            child: Text(
+                              '1 custom slot',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: fieldBg,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: TextField(
+                                      key: const ValueKey('extra_preset_input'),
+                                      controller: _presetController,
+                                      keyboardType: TextInputType.number,
+                                      textInputAction: TextInputAction.done,
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.digitsOnly,
+                                      ],
+                                      onSubmitted: (_) => _saveExtraPreset(),
+                                      onChanged: (_) {
+                                        if (_presetError != null ||
+                                            _presetSavedNotice) {
+                                          setState(() {
+                                            _presetError = null;
+                                            _presetSavedNotice = false;
+                                          });
+                                        }
+                                      },
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: titleColor,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                      decoration: const InputDecoration(
+                                        border: InputBorder.none,
+                                        hintText: 'e.g. 25',
+                                        hintStyle: TextStyle(
+                                          color: textSecondary,
+                                          fontWeight: FontWeight.w400,
+                                        ),
+                                        suffixText: 'min',
+                                        suffixStyle: TextStyle(
+                                          color: textSecondary,
+                                          fontSize: 13.5,
+                                        ),
+                                        isDense: true,
+                                        contentPadding:
+                                            EdgeInsets.symmetric(vertical: 10),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                _sheetActionButton(
+                                  'Save',
+                                  bg: sheetBlue,
+                                  fg: Colors.white,
+                                  onPressed: _saveExtraPreset,
+                                ),
+                                if (_extraPreset > 0) ...[
+                                  const SizedBox(width: 6),
+                                  _sheetActionButton(
+                                    'Clear',
+                                    bg: sheetRed.withValues(alpha: 0.14),
+                                    fg: sheetRed,
+                                    horizontal: 12,
+                                    onPressed: _clearExtraPreset,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            if (_presetError != null)
+                              Text(
+                                _presetError!,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: sheetRed,
+                                ),
+                              )
+                            else if (_presetSavedNotice && _extraPreset > 0)
+                              Text(
+                                'Saved ${_formatDurationLabel(_extraPreset)} as your extra preset.',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: sheetGreen,
+                                ),
+                              )
+                            else
+                              Text(
+                                _extraPreset > 0
+                                    ? 'Active extra preset: ${_formatDurationLabel(_extraPreset)}'
+                                    : 'Add 1 custom minute preset (1–1440) alongside defaults.',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: textSecondary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

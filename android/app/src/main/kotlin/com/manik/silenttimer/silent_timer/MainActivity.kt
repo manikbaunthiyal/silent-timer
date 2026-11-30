@@ -46,6 +46,23 @@ class MainActivity : FlutterActivity() {
                 }
                 "stopTimer" -> result.success(SilentTimerManager.stop(this))
                 "getRemainingTime" -> result.success(SilentTimerManager.getRemainingTime(this))
+                "getTotalDurationMs" -> result.success(SilentTimerManager.getTotalDurationMs(this))
+                "getThemeMode" -> result.success(SilentTimerManager.getThemeMode(this))
+                "setThemeMode" -> {
+                    val mode = call.argument<String>("mode") ?: "system"
+                    result.success(SilentTimerManager.setThemeMode(this, mode))
+                }
+                "getLayoutStyle" -> result.success(SilentTimerManager.getLayoutStyle(this))
+                "setLayoutStyle" -> {
+                    val style = call.argument<String>("style") ?: "clock"
+                    result.success(SilentTimerManager.setLayoutStyle(this, style))
+                }
+                "getExtraPresetMinutes" ->
+                    result.success(SilentTimerManager.getExtraPresetMinutes(this))
+                "setExtraPresetMinutes" -> {
+                    val minutes = call.argument<Int>("minutes") ?: 0
+                    result.success(SilentTimerManager.setExtraPresetMinutes(this, minutes))
+                }
                 "getLaunchAction" -> result.success(intent?.action)
                 "clearLaunchAction" -> {
                     val cleaned = (intent?.let { Intent(it) } ?: Intent()).apply { action = null }

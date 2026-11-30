@@ -24,7 +24,11 @@ object SilentTimerManager {
     private const val PREFS = "silent_timer_prefs"
     private const val KEY_PREVIOUS_MODE = "previous_mode"
     private const val KEY_DEADLINE = "deadline"
+    private const val KEY_TOTAL_DURATION_MS = "total_duration_ms"
     private const val KEY_SESSION = "session"
+    private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_LAYOUT_STYLE = "layout_style"
+    private const val KEY_EXTRA_PRESET_MINUTES = "extra_preset_minutes"
     private const val REQUEST_CODE = 7105
     private const val SHOW_INTENT_REQUEST_CODE = 7107
     const val POST_NOTIFICATIONS_REQUEST_CODE = 7108
@@ -153,6 +157,50 @@ object SilentTimerManager {
     }
 
     @Synchronized
+    fun getTotalDurationMs(context: Context): Long {
+        val p = prefs(context)
+        if (p.getLong(KEY_DEADLINE, 0L) <= 0L) return 0L
+        return p.getLong(KEY_TOTAL_DURATION_MS, 0L)
+    }
+
+    fun getThemeMode(context: Context): String {
+        return prefs(context).getString(KEY_THEME_MODE, "system") ?: "system"
+    }
+
+    fun setThemeMode(context: Context, mode: String): Boolean {
+        val normalized = when (mode) {
+            "light", "dark", "system" -> mode
+            else -> "system"
+        }
+        return prefs(context).edit().putString(KEY_THEME_MODE, normalized).commit()
+    }
+
+    fun getLayoutStyle(context: Context): String {
+        val saved = prefs(context).getString(KEY_LAYOUT_STYLE, "clock")
+        return if (saved == "minimal") "minimal" else "clock"
+    }
+
+    fun setLayoutStyle(context: Context, style: String): Boolean {
+        val normalized = if (style == "minimal") "minimal" else "clock"
+        return prefs(context).edit().putString(KEY_LAYOUT_STYLE, normalized).commit()
+    }
+
+    fun getExtraPresetMinutes(context: Context): Int {
+        val minutes = prefs(context).getInt(KEY_EXTRA_PRESET_MINUTES, 0)
+        return if (minutes in 1..1440) minutes else 0
+    }
+
+    fun setExtraPresetMinutes(context: Context, minutes: Int): Boolean {
+        val editor = prefs(context).edit()
+        if (minutes in 1..1440) {
+            editor.putInt(KEY_EXTRA_PRESET_MINUTES, minutes)
+        } else {
+            editor.remove(KEY_EXTRA_PRESET_MINUTES)
+        }
+        return editor.commit()
+    }
+
+    @Synchronized
     fun start(context: Context, durationMinutes: Int = 5): Boolean {
         val appContext = context.applicationContext
         if (durationMinutes !in 1..1440) return false
@@ -174,11 +222,13 @@ object SilentTimerManager {
         }
 
         val session = p.getLong(KEY_SESSION, 0L) + 1L
-        val deadline = now + durationMinutes * 60_000L
+        val totalDurationMs = durationMinutes * 60_000L
+        val deadline = now + totalDurationMs
 
         p.edit()
             .putInt(KEY_PREVIOUS_MODE, previousMode)
             .putLong(KEY_DEADLINE, deadline)
+            .putLong(KEY_TOTAL_DURATION_MS, totalDurationMs)
             .putLong(KEY_SESSION, session)
             .commit()
 
@@ -318,6 +368,7 @@ object SilentTimerManager {
         p.edit()
             .putLong(KEY_SESSION, session + 1L)
             .remove(KEY_DEADLINE)
+            .remove(KEY_TOTAL_DURATION_MS)
             .remove(KEY_PREVIOUS_MODE)
             .commit()
     }
