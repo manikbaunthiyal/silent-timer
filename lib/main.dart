@@ -361,6 +361,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   bool ignoringBatteryOptimizations = true;
   bool busy = false;
   bool _handlingTileLaunch = false;
+  bool _handlingSharedLocation = false;
   bool _askedNotificationOnce = false;
   bool _appResumed = true;
 
@@ -461,6 +462,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     await refreshCountdown();
     await _refreshRecentDurations();
     await handleTileLaunch();
+    await handleSharedLocationLaunch();
   }
 
   Future<void> _refreshRecentDurations() async {
@@ -583,6 +585,44 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
       // Ignored if launch intent action could not be read.
     } finally {
       _handlingTileLaunch = false;
+    }
+  }
+
+  Future<void> handleSharedLocationLaunch() async {
+    if (_handlingSharedLocation || !mounted) return;
+
+    _handlingSharedLocation = true;
+    try {
+      final raw = await _invokePrefsOr<Map<dynamic, dynamic>?>(
+        'getPendingSharedLocation',
+        null,
+      );
+      if (raw == null || !mounted) return;
+
+      await platform.invokeMethod<bool>('clearPendingSharedLocation');
+      if (!mounted) return;
+
+      final payload = Map<String, dynamic>.from(raw);
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (_) => GeofencesSheet(
+          channel: platform,
+          defaultTargetMode: widget.targetMode.name,
+          defaultRestoreMode: widget.restoreMode.name,
+          initialSharedLocation: payload,
+        ),
+      );
+      if (mounted) {
+        await refreshCountdown();
+      }
+    } on MissingPluginException {
+      // Ignored on platforms without shared-location intent handling.
+    } on PlatformException {
+      // Ignored if shared payload could not be read cleanly.
+    } finally {
+      _handlingSharedLocation = false;
     }
   }
 

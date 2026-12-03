@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:silent_timer/automation_sheets.dart';
 import 'package:silent_timer/main.dart';
 
 void main() {
@@ -22,6 +23,8 @@ void main() {
   List<int> recentDurations = <int>[];
   List<Map<String, dynamic>> schedules = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> geofences = <Map<String, dynamic>>[];
+  Map<String, dynamic>? pendingSharedLocation;
+  bool mapPickerOpened = false;
   String activeSource = '';
   String activeLabel = '';
 
@@ -42,6 +45,8 @@ void main() {
     recentDurations = <int>[];
     schedules = <Map<String, dynamic>>[];
     geofences = <Map<String, dynamic>>[];
+    pendingSharedLocation = null;
+    mapPickerOpened = false;
     activeSource = '';
     activeLabel = '';
 
@@ -128,6 +133,23 @@ void main() {
           return true;
         case 'getCurrentLocation':
           return {'latitude': 12.9716, 'longitude': 77.5946, 'accuracy': 12};
+        case 'searchLocation':
+          return [
+            {
+              'name': 'Connaught Place',
+              'address': 'Connaught Place, New Delhi',
+              'latitude': 28.6315,
+              'longitude': 77.2167,
+            },
+          ];
+        case 'openMapPicker':
+          mapPickerOpened = true;
+          return true;
+        case 'getPendingSharedLocation':
+          return pendingSharedLocation;
+        case 'clearPendingSharedLocation':
+          pendingSharedLocation = null;
+          return true;
         case 'getLaunchAction':
           return null;
         case 'startTimer':
@@ -510,12 +532,67 @@ void main() {
       ),
       'Office',
     );
-    await tester.tap(find.text('Use Current GPS'));
+    await tester.tap(find.text('Current GPS'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Time Window'));
+    await tester.tap(find.text('Time Window'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Save Place'));
     await tester.tap(find.text('Save Place'));
     await tester.pumpAndSettle();
     expect(geofences.length, 1);
     expect(geofences.first['name'], 'Office');
+    expect(geofences.first['startMinutes'], 540);
+    expect(geofences.first['endMinutes'], 1020);
+  });
+
+  test('Parses coordinates and labels from Google Maps and geo links', () {
+    final gmapsPin = parseLocationInput(
+      'https://www.google.com/maps/place/Test/@28.5000,77.1000,15z/data=!3d28.613939!4d77.209021',
+    );
+    expect(gmapsPin.latitude, closeTo(28.613939, 1e-6));
+    expect(gmapsPin.longitude, closeTo(77.209021, 1e-6));
+
+    final geo = parseLocationInput('geo:19.0760,72.8777?q=19.0760,72.8777(Mumbai+Central)');
+    expect(geo.latitude, closeTo(19.0760, 1e-4));
+    expect(geo.longitude, closeTo(72.8777, 1e-4));
+    expect(geo.label, 'Mumbai Central');
+
+    final bare = parseLocationInput('28.613900, 77.209000');
+    expect(bare.hasCoordinates, isTrue);
+
+    final shortShare = parseLocationInput('India Gate\nhttps://maps.app.goo.gl/xyz123');
+    expect(shortShare.hasCoordinates, isFalse);
+    expect(shortShare.isShortMapLink, isTrue);
+    expect(shortShare.label, 'India Gate');
+  });
+
+  testWidgets('Supports Search, Maps picker, and shared Google Maps pin import',
+      (WidgetTester tester) async {
+    pendingSharedLocation = {
+      'raw': 'geo:28.631500,77.216700?q=28.631500,77.216700(Connaught Place)',
+      'title': '',
+    };
+    await tester.pumpWidget(const SilentTimerApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('New Location Place'), findsOneWidget);
+    expect(find.text('Connaught Place'), findsOneWidget);
+    expect(find.text('28.631500'), findsOneWidget);
+    expect(find.text('77.216700'), findsOneWidget);
+
+    await tester.tap(find.text('Maps'));
+    await tester.pumpAndSettle();
+    expect(mapPickerOpened, isTrue);
+
+    await tester.tap(find.text('Search'));
+    await tester.pumpAndSettle();
+    expect(find.text('Location found'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Save Place'));
+    await tester.tap(find.text('Save Place'));
+    await tester.pumpAndSettle();
+    expect(geofences.length, 1);
+    expect(geofences.first['name'], 'Connaught Place');
   });
 }

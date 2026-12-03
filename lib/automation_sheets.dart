@@ -29,6 +29,145 @@ String formatMinutesOfDay(BuildContext context, int minutes) {
   );
 }
 
+class ParsedLocation {
+  const ParsedLocation({
+    this.latitude,
+    this.longitude,
+    this.label,
+    this.isShortMapLink = false,
+  });
+
+  final double? latitude;
+  final double? longitude;
+  final String? label;
+  final bool isShortMapLink;
+
+  bool get hasCoordinates => latitude != null && longitude != null;
+}
+
+bool _isValidLatLng(double lat, double lng) {
+  return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+
+ParsedLocation parseLocationInput(String raw, {String? title}) {
+  final text = raw.trim();
+  String? label = title?.trim().isNotEmpty == true ? title!.trim() : null;
+
+  if (text.isEmpty) {
+    return ParsedLocation(label: label);
+  }
+
+  final decoded = Uri.decodeFull(text);
+
+  // Extract explicit pin label from geo:... (Label) or non-numeric ?q=Label.
+  final parenLabel = RegExp(r'\(([^()]{2,60})\)').firstMatch(decoded);
+  if (label == null && parenLabel != null) {
+    final candidate = parenLabel.group(1)!.replaceAll('+', ' ').trim();
+    if (!RegExp(r'^-?\d+(?:\.\d+)?[,\s]+-?\d+(?:\.\d+)?$').hasMatch(candidate)) {
+      label = candidate;
+    }
+  }
+  if (label == null) {
+    final qLabel = RegExp(r'[?&]q=([^&\r\n]{2,60})', caseSensitive: false)
+        .firstMatch(decoded);
+    if (qLabel != null) {
+      final candidate = qLabel.group(1)!.replaceAll('+', ' ').trim();
+      if (!RegExp(r'^-?\d+(?:\.\d+)?[,\s]+-?\d+(?:\.\d+)?$')
+          .hasMatch(candidate)) {
+        label = candidate;
+      }
+    }
+  }
+
+  // Extract human-readable title line from share sheet payload ("Place Name\nhttps://...").
+  if (label == null) {
+    for (final rawLine in text.split(RegExp(r'[\r\n]+'))) {
+      final line = rawLine.trim();
+      if (line.isEmpty ||
+          line.startsWith('http://') ||
+          line.startsWith('https://') ||
+          line.startsWith('geo:') ||
+          line.toLowerCase() == 'dropped pin' ||
+          RegExp(r'^[(-]?\d+(?:\.\d+)?[,\s]+-?\d+(?:\.\d+)?\)?$').hasMatch(line)) {
+        continue;
+      }
+      label = line.length > 60 ? line.substring(0, 60).trim() : line;
+      break;
+    }
+  }
+
+  final patterns = <RegExp>[
+    // Exact Google Maps place pin coordinates (!3dLAT!4dLNG) take priority over viewport @lat,lng.
+    RegExp(r'!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)'),
+    RegExp(r'@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)'),
+    RegExp(
+      r'[?&](?:q|ll|center|sll|destination|origin)=(-?\d+(?:\.\d+)?)[,\s+]+(-?\d+(?:\.\d+)?)',
+      caseSensitive: false,
+    ),
+    RegExp(r'mlat=(-?\d+(?:\.\d+)?)&mlon=(-?\d+(?:\.\d+)?)', caseSensitive: false),
+    RegExp(r'#map=\d+/(-?\d+(?:\.\d+)?)/(-?\d+(?:\.\d+)?)', caseSensitive: false),
+    RegExp(r'geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)', caseSensitive: false),
+    // Bare numeric coordinates require >=3 decimal digits to avoid matching plain street numbers.
+    RegExp(r'(?:^|[\s(])(-?\d{1,2}\.\d{3,})[,\s]+(-?\d{1,3}\.\d{3,})(?:$|[\s),])'),
+  ];
+
+  for (final pattern in patterns) {
+    final match = pattern.firstMatch(decoded);
+    if (match == null) continue;
+    final lat = double.tryParse(match.group(1) ?? '');
+    final lng = double.tryParse(match.group(2) ?? '');
+    if (lat != null && lng != null && _isValidLatLng(lat, lng)) {
+      return ParsedLocation(latitude: lat, longitude: lng, label: label);
+    }
+  }
+
+  final isShort = decoded.contains('maps.app.goo.gl') || decoded.contains('goo.gl/maps');
+  return ParsedLocation(label: label, isShortMapLink: isShort);
+}
+
+Widget _timeWindowRow(
+  BuildContext context, {
+  required int startMinutes,
+  required int endMinutes,
+  required VoidCallback onPickStart,
+  required VoidCallback onPickEnd,
+  required String overnightLabel,
+}) {
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: onPickStart,
+              child: Text('Start: ${formatMinutesOfDay(context, startMinutes)}'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton(
+              onPressed: onPickEnd,
+              child: Text('End: ${formatMinutesOfDay(context, endMinutes)}'),
+            ),
+          ),
+        ],
+      ),
+      if (endMinutes < startMinutes)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            overnightLabel,
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: _AutomationSheetColors.secondary,
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
 class _AutomationSheetColors {
   const _AutomationSheetColors({
     required this.isDark,
@@ -605,34 +744,14 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
                         }),
                       ),
                       const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: () => _pickTime(isStart: true),
-                              child: Text('Start: ${formatMinutesOfDay(context, _startMinutes)}'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: () => _pickTime(isStart: false),
-                              child: Text('End: ${formatMinutesOfDay(context, _endMinutes)}'),
-                            ),
-                          ),
-                        ],
+                      _timeWindowRow(
+                        context,
+                        startMinutes: _startMinutes,
+                        endMinutes: _endMinutes,
+                        onPickStart: () => _pickTime(isStart: true),
+                        onPickEnd: () => _pickTime(isStart: false),
+                        overnightLabel: 'Overnight schedule (ends the next morning).',
                       ),
-                      if (_endMinutes < _startMinutes)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 6),
-                          child: Text(
-                            'Overnight schedule (ends the next morning).',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: _AutomationSheetColors.secondary,
-                            ),
-                          ),
-                        ),
                       const SizedBox(height: 14),
                       _twoOptionRow(
                         palette: palette,
@@ -696,11 +815,13 @@ class GeofencesSheet extends StatefulWidget {
     required this.channel,
     required this.defaultTargetMode,
     required this.defaultRestoreMode,
+    this.initialSharedLocation,
   });
 
   final MethodChannel channel;
   final String defaultTargetMode;
   final String defaultRestoreMode;
+  final Map<String, dynamic>? initialSharedLocation;
 
   @override
   State<GeofencesSheet> createState() => _GeofencesSheetState();
@@ -758,6 +879,13 @@ class _GeofencesSheetState extends State<GeofencesSheet>
             .toList();
         _loading = false;
       });
+      if (widget.initialSharedLocation != null && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _addPlace(initialSharedLocation: widget.initialSharedLocation);
+          }
+        });
+      }
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
@@ -792,7 +920,7 @@ class _GeofencesSheetState extends State<GeofencesSheet>
     } catch (_) {}
   }
 
-  Future<void> _addPlace() async {
+  Future<void> _addPlace({Map<String, dynamic>? initialSharedLocation}) async {
     HapticFeedback.lightImpact();
     final created = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
@@ -802,6 +930,7 @@ class _GeofencesSheetState extends State<GeofencesSheet>
         channel: widget.channel,
         defaultTargetMode: widget.defaultTargetMode,
         defaultRestoreMode: widget.defaultRestoreMode,
+        initialSharedLocation: initialSharedLocation,
       ),
     );
     if (created != null) {
@@ -929,6 +1058,10 @@ class _GeofencesSheetState extends State<GeofencesSheet>
                             final enabled = place['enabled'] as bool? ?? true;
                             final radius = place['radiusMeters'] as int? ?? 200;
                             final mask = place['daysMask'] as int? ?? 127;
+                            final startMin = place['startMinutes'] as int? ?? -1;
+                            final endMin = place['endMinutes'] as int? ?? -1;
+                            final hasWindow =
+                                startMin >= 0 && endMin >= 0 && startMin != endMin;
                             final lat = (place['latitude'] as num?)?.toDouble() ?? 0.0;
                             final lng = (place['longitude'] as num?)?.toDouble() ?? 0.0;
                             final mode = place['targetMode'] == 'silent'
@@ -966,7 +1099,9 @@ class _GeofencesSheetState extends State<GeofencesSheet>
                                           ),
                                         ),
                                         Text(
-                                          formatDaysMask(mask),
+                                          hasWindow
+                                              ? '${formatDaysMask(mask)} · ${formatMinutesOfDay(context, startMin)}–${formatMinutesOfDay(context, endMin)}'
+                                              : '${formatDaysMask(mask)} · All day',
                                           style: TextStyle(
                                             fontSize: 11.5,
                                             color: palette.blue,
@@ -1021,11 +1156,13 @@ class _GeofenceEditorSheet extends StatefulWidget {
     required this.channel,
     required this.defaultTargetMode,
     required this.defaultRestoreMode,
+    this.initialSharedLocation,
   });
 
   final MethodChannel channel;
   final String defaultTargetMode;
   final String defaultRestoreMode;
+  final Map<String, dynamic>? initialSharedLocation;
 
   @override
   State<_GeofenceEditorSheet> createState() => _GeofenceEditorSheetState();
@@ -1037,9 +1174,14 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
   final _lngController = TextEditingController();
   double _radius = 200;
   int _daysMask = 127;
+  bool _useTimeWindow = false;
+  int _startMinutes = 9 * 60;
+  int _endMinutes = 17 * 60;
   late String _targetMode;
   late String _restoreMode;
   bool _locating = false;
+  bool _searching = false;
+  List<Map<String, dynamic>> _searchResults = const [];
   String? _statusNote;
   String? _error;
 
@@ -1048,6 +1190,17 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
     super.initState();
     _targetMode = widget.defaultTargetMode;
     _restoreMode = widget.defaultRestoreMode;
+    final shared = widget.initialSharedLocation;
+    if (shared != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _applyLocationText(
+            (shared['raw'] as String?) ?? '',
+            title: shared['title'] as String?,
+          );
+        }
+      });
+    }
   }
 
   @override
@@ -1056,6 +1209,163 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
     _latController.dispose();
     _lngController.dispose();
     super.dispose();
+  }
+
+  Future<void> _applyLocationText(String raw, {String? title}) async {
+    final parsed = parseLocationInput(raw, title: title);
+    if (parsed.label != null &&
+        (_nameController.text.trim().isEmpty ||
+            _nameController.text.trim() == 'Office')) {
+      _nameController.text = parsed.label!;
+    }
+    if (parsed.hasCoordinates) {
+      _latController.text = parsed.latitude!.toStringAsFixed(6);
+      _lngController.text = parsed.longitude!.toStringAsFixed(6);
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _searchResults = const [];
+        _error = null;
+        _statusNote = 'Location coordinates applied';
+      });
+      return;
+    }
+    if (parsed.isShortMapLink && parsed.label != null && parsed.label!.isNotEmpty) {
+      _nameController.text = parsed.label!;
+      await _searchPlace(query: parsed.label);
+      return;
+    }
+    setState(() {
+      _error = parsed.isShortMapLink
+          ? 'Short map links hide coordinates offline. Tap Search or copy pin numbers (e.g. 28.61, 77.20) from Maps.'
+          : 'No coordinates found in clipboard. Search by name or copy pin coordinates from Maps.';
+      _statusNote = null;
+    });
+  }
+
+  Future<void> _searchPlace({String? query}) async {
+    final q = (query ?? _nameController.text).trim();
+    if (q.isEmpty) {
+      setState(() => _error = 'Enter a place name or address to search.');
+      return;
+    }
+    HapticFeedback.lightImpact();
+    setState(() {
+      _searching = true;
+      _error = null;
+      _statusNote = null;
+      _searchResults = const [];
+    });
+    try {
+      final raw = await widget.channel.invokeMethod<List<dynamic>>(
+        'searchLocation',
+        {'query': q},
+      );
+      if (!mounted) return;
+      final results = (raw ?? const [])
+          .whereType<Map<dynamic, dynamic>>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (results.isEmpty) {
+        setState(() {
+          _searching = false;
+          _error = 'No offline/map matches found. Use Open Maps or Paste coordinates.';
+        });
+        return;
+      }
+      if (results.length == 1) {
+        _selectSearchResult(results.first);
+        setState(() => _searching = false);
+      } else {
+        setState(() {
+          _searching = false;
+          _searchResults = results.take(4).toList();
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _searching = false;
+          _error = 'Search unavailable offline. Open Maps and paste or share pin coordinates.';
+        });
+      }
+    }
+  }
+
+  void _selectSearchResult(Map<String, dynamic> item) {
+    final lat = (item['latitude'] as num?)?.toDouble();
+    final lng = (item['longitude'] as num?)?.toDouble();
+    if (lat == null || lng == null) return;
+    final name = (item['name'] as String?)?.trim();
+    if (name != null && name.isNotEmpty) {
+      _nameController.text = name;
+    }
+    _latController.text = lat.toStringAsFixed(6);
+    _lngController.text = lng.toStringAsFixed(6);
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _searchResults = const [];
+      _error = null;
+      _statusNote = 'Location found';
+    });
+  }
+
+  Future<void> _openMaps() async {
+    HapticFeedback.lightImpact();
+    final lat = double.tryParse(_latController.text.trim());
+    final lng = double.tryParse(_lngController.text.trim());
+    final query = _nameController.text.trim();
+    try {
+      final opened = await widget.channel.invokeMethod<bool>('openMapPicker', {
+            'query': query == 'Office' ? '' : query,
+            'latitude': lat,
+            'longitude': lng,
+          }) ??
+          false;
+      if (!mounted) return;
+      setState(() {
+        if (opened) {
+          _statusNote = 'In Maps: Share -> Silent Timer, or copy pin coords and tap Paste.';
+          _error = null;
+        } else {
+          _error = 'No map app found on this device.';
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not open map app.');
+      }
+    }
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    HapticFeedback.lightImpact();
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text ?? '';
+    if (text.trim().isEmpty) {
+      setState(() => _error = 'Clipboard is empty. Copy coordinates or a map link first.');
+      return;
+    }
+    await _applyLocationText(text);
+  }
+
+  Future<void> _pickTime({required bool isStart}) async {
+    HapticFeedback.selectionClick();
+    final current = isStart ? _startMinutes : _endMinutes;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      final mins = picked.hour * 60 + picked.minute;
+      if (isStart) {
+        _startMinutes = mins;
+      } else {
+        _endMinutes = mins;
+      }
+      _error = null;
+    });
   }
 
   Future<void> _useCurrentGps() async {
@@ -1117,12 +1427,17 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
     final lng = double.tryParse(_lngController.text.trim());
     if (lat == null || lng == null || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
       HapticFeedback.vibrate();
-      setState(() => _error = 'Tap Use Current GPS or enter valid latitude & longitude.');
+      setState(() => _error = 'Use Search, Maps, Paste, or Current GPS to set coordinates.');
       return;
     }
     if (_daysMask == 0) {
       HapticFeedback.vibrate();
       setState(() => _error = 'Select at least one active day.');
+      return;
+    }
+    if (_useTimeWindow && _startMinutes == _endMinutes) {
+      HapticFeedback.vibrate();
+      setState(() => _error = 'Start and end time must be different.');
       return;
     }
     final name = _nameController.text.trim();
@@ -1133,6 +1448,8 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
       'longitude': lng,
       'radiusMeters': _radius.round().clamp(150, 500),
       'daysMask': _daysMask,
+      'startMinutes': _useTimeWindow ? _startMinutes : -1,
+      'endMinutes': _useTimeWindow ? _endMinutes : -1,
       'targetMode': _targetMode,
       'restoreMode': _restoreMode,
       'enabled': true,
@@ -1173,31 +1490,162 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        padding: const EdgeInsets.only(left: 12, right: 4),
                         decoration: BoxDecoration(
                           color: palette.fieldBg,
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: TextField(
-                          controller: _nameController,
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            hintText: 'Place name (e.g. Office, Library)',
-                          ),
-                          style: TextStyle(color: palette.titleColor),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _nameController,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: (_) => _searchPlace(),
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  hintText: 'Place name or search address',
+                                ),
+                                style: TextStyle(color: palette.titleColor),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _searching ? null : () => _searchPlace(),
+                              style: TextButton.styleFrom(
+                                foregroundColor: palette.blue,
+                                minimumSize: Size.zero,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                              ),
+                              child: _searching
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Text(
+                                      'Search',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                            ),
+                          ],
                         ),
                       ),
+                      if (_searchResults.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: palette.fieldBg,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (int i = 0; i < _searchResults.length; i++) ...[
+                                if (i > 0)
+                                  Divider(
+                                    height: 0.5,
+                                    color: palette.hairline.withValues(alpha: 0.4),
+                                  ),
+                                InkWell(
+                                  onTap: () => _selectSearchResult(_searchResults[i]),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 9,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.place_outlined,
+                                          size: 16,
+                                          color: palette.blue,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            (_searchResults[i]['address'] as String?) ??
+                                                (_searchResults[i]['name'] as String?) ??
+                                                '',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: palette.titleColor,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: _locating ? null : _useCurrentGps,
-                        icon: _locating
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.my_location_rounded, size: 17),
-                        label: Text(_locating ? 'Getting GPS...' : 'Use Current GPS'),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 4,
+                            child: OutlinedButton.icon(
+                              onPressed: _locating ? null : _useCurrentGps,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 10,
+                                ),
+                              ),
+                              icon: _locating
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.my_location_rounded, size: 15),
+                              label: Text(
+                                _locating ? 'GPS...' : 'Current GPS',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 3,
+                            child: OutlinedButton.icon(
+                              onPressed: _openMaps,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 10,
+                                ),
+                              ),
+                              icon: const Icon(Icons.map_outlined, size: 15),
+                              label: const Text('Maps', style: TextStyle(fontSize: 12)),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 3,
+                            child: OutlinedButton.icon(
+                              onPressed: _pasteFromClipboard,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 10,
+                                ),
+                              ),
+                              icon: const Icon(Icons.content_paste_rounded, size: 15),
+                              label: const Text('Paste', style: TextStyle(fontSize: 12)),
+                            ),
+                          ),
+                        ],
                       ),
                       if (_statusNote != null)
                         Padding(
@@ -1298,6 +1746,31 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
                           _error = null;
                         }),
                       ),
+                      const SizedBox(height: 12),
+                      _twoOptionRow(
+                        palette: palette,
+                        label: 'Active Hours',
+                        firstValue: 'all',
+                        firstLabel: 'All Day',
+                        secondValue: 'window',
+                        secondLabel: 'Time Window',
+                        currentValue: _useTimeWindow ? 'window' : 'all',
+                        onChanged: (v) => setState(() {
+                          _useTimeWindow = v == 'window';
+                          _error = null;
+                        }),
+                      ),
+                      if (_useTimeWindow) ...[
+                        const SizedBox(height: 10),
+                        _timeWindowRow(
+                          context,
+                          startMinutes: _startMinutes,
+                          endMinutes: _endMinutes,
+                          onPickStart: () => _pickTime(isStart: true),
+                          onPickEnd: () => _pickTime(isStart: false),
+                          overnightLabel: 'Overnight hours (ends next morning).',
+                        ),
+                      ],
                       const SizedBox(height: 14),
                       _twoOptionRow(
                         palette: palette,

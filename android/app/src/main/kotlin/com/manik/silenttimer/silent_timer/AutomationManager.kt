@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.Address
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -19,6 +21,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 object AutomationManager {
@@ -71,10 +74,15 @@ object AutomationManager {
         val longitude: Double,
         val radiusMeters: Int,
         val daysMask: Int,
+        val startMinutes: Int = -1,
+        val endMinutes: Int = -1,
         val targetMode: String,
         val restoreMode: String,
         val enabled: Boolean,
     ) {
+        val hasTimeWindow: Boolean
+            get() = startMinutes in 0..1439 && endMinutes in 0..1439 && startMinutes != endMinutes
+
         fun toJson(): JSONObject = JSONObject()
             .put("id", id)
             .put("name", name)
@@ -82,6 +90,8 @@ object AutomationManager {
             .put("longitude", longitude)
             .put("radiusMeters", radiusMeters)
             .put("daysMask", daysMask)
+            .put("startMinutes", startMinutes)
+            .put("endMinutes", endMinutes)
             .put("targetMode", targetMode)
             .put("restoreMode", restoreMode)
             .put("enabled", enabled)
@@ -93,6 +103,8 @@ object AutomationManager {
             "longitude" to longitude,
             "radiusMeters" to radiusMeters,
             "daysMask" to daysMask,
+            "startMinutes" to startMinutes,
+            "endMinutes" to endMinutes,
             "targetMode" to targetMode,
             "restoreMode" to restoreMode,
             "enabled" to enabled,
@@ -182,6 +194,8 @@ object AutomationManager {
                             longitude = o.optDouble("longitude", 0.0),
                             radiusMeters = o.optInt("radiusMeters", 200).coerceIn(150, 500),
                             daysMask = o.optInt("daysMask", 127),
+                            startMinutes = o.optInt("startMinutes", -1),
+                            endMinutes = o.optInt("endMinutes", -1),
                             targetMode = if (o.optString("targetMode") == "silent") "silent" else "vibrate",
                             restoreMode = if (o.optString("restoreMode") == "ring") "ring" else "previous",
                             enabled = o.optBoolean("enabled", true),
@@ -202,6 +216,9 @@ object AutomationManager {
             if (index >= MAX_GEOFENCE_SLOTS) break
             val lat = (raw["latitude"] as? Number)?.toDouble() ?: continue
             val lng = (raw["longitude"] as? Number)?.toDouble() ?: continue
+            val startMin = (raw["startMinutes"] as? Number)?.toInt() ?: -1
+            val endMin = (raw["endMinutes"] as? Number)?.toInt() ?: -1
+            val hasWindow = startMin in 0..1439 && endMin in 0..1439 && startMin != endMin
             val rule = GeofenceRule(
                 id = (raw["id"] as? String)?.takeIf { it.isNotBlank() }
                     ?: "geo_${System.currentTimeMillis()}_$index",
@@ -210,6 +227,8 @@ object AutomationManager {
                 longitude = lng,
                 radiusMeters = ((raw["radiusMeters"] as? Number)?.toInt() ?: 200).coerceIn(150, 500),
                 daysMask = ((raw["daysMask"] as? Number)?.toInt() ?: 127) and 127,
+                startMinutes = if (hasWindow) startMin else -1,
+                endMinutes = if (hasWindow) endMin else -1,
                 targetMode = if (raw["targetMode"] == "silent") "silent" else "vibrate",
                 restoreMode = if (raw["restoreMode"] == "ring") "ring" else "previous",
                 enabled = (raw["enabled"] as? Boolean) ?: true,
@@ -231,57 +250,97 @@ object AutomationManager {
             }
         }
         syncGeofences(appContext)
+        evaluateSchedulesAndReschedule(appContext)
         return ok
     }
 
-    private fun ruleWindowsForDay(rule: ScheduleRule, baseCal: Calendar): Pair<Long, Long>? {
+    private fun windowForDay(
+        daysMask: Int,
+        startMinutes: Int,
+        endMinutes: Int,
+        baseCal: Calendar,
+    ): Pair<Long, Long>? {
         val bit = dayBitForCalendar(baseCal.get(Calendar.DAY_OF_WEEK))
-        if ((rule.daysMask and bit) == 0) return null
+        if ((daysMask and bit) == 0) return null
 
         val startCal = (baseCal.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, rule.startMinutes / 60)
-            set(Calendar.MINUTE, rule.startMinutes % 60)
+            set(Calendar.HOUR_OF_DAY, startMinutes / 60)
+            set(Calendar.MINUTE, startMinutes % 60)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
         val endCal = (baseCal.clone() as Calendar).apply {
-            if (rule.endMinutes <= rule.startMinutes) add(Calendar.DAY_OF_YEAR, 1)
-            set(Calendar.HOUR_OF_DAY, rule.endMinutes / 60)
-            set(Calendar.MINUTE, rule.endMinutes % 60)
+            if (endMinutes <= startMinutes) add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, endMinutes / 60)
+            set(Calendar.MINUTE, endMinutes % 60)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
         return startCal.timeInMillis to endCal.timeInMillis
     }
 
-    private fun activeScheduleAt(rules: List<ScheduleRule>, now: Long): Pair<ScheduleRule, Long>? {
-        for (rule in rules) {
-            if (!rule.enabled || rule.daysMask == 0) continue
-            for (dayOffset in -1..0) {
-                val cal = Calendar.getInstance().apply {
-                    timeInMillis = now
-                    add(Calendar.DAY_OF_YEAR, dayOffset)
-                }
-                val (startMs, endMs) = ruleWindowsForDay(rule, cal) ?: continue
-                if (now in startMs until endMs) return rule to endMs
+    private fun activeWindowEndMs(
+        daysMask: Int,
+        startMinutes: Int,
+        endMinutes: Int,
+        now: Long,
+    ): Long? {
+        if (daysMask == 0) return null
+        for (dayOffset in -1..0) {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = now
+                add(Calendar.DAY_OF_YEAR, dayOffset)
             }
+            val (startMs, endMs) = windowForDay(daysMask, startMinutes, endMinutes, cal) ?: continue
+            if (now in startMs until endMs) return endMs
         }
         return null
     }
 
-    private fun nextScheduleTransitionMs(rules: List<ScheduleRule>, now: Long): Long {
+    private fun nextWindowTransitionMs(
+        daysMask: Int,
+        startMinutes: Int,
+        endMinutes: Int,
+        now: Long,
+    ): Long {
+        if (daysMask == 0) return Long.MAX_VALUE
         var soonest = Long.MAX_VALUE
-        for (rule in rules) {
-            if (!rule.enabled || rule.daysMask == 0) continue
-            for (dayOffset in -1..7) {
-                val cal = Calendar.getInstance().apply {
-                    timeInMillis = now
-                    add(Calendar.DAY_OF_YEAR, dayOffset)
-                }
-                val (startMs, endMs) = ruleWindowsForDay(rule, cal) ?: continue
-                if (startMs > now && startMs < soonest) soonest = startMs
-                if (endMs > now && endMs < soonest) soonest = endMs
+        for (dayOffset in -1..7) {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = now
+                add(Calendar.DAY_OF_YEAR, dayOffset)
             }
+            val (startMs, endMs) = windowForDay(daysMask, startMinutes, endMinutes, cal) ?: continue
+            if (startMs > now && startMs < soonest) soonest = startMs
+            if (endMs > now && endMs < soonest) soonest = endMs
+        }
+        return soonest
+    }
+
+    private fun activeScheduleAt(rules: List<ScheduleRule>, now: Long): Pair<ScheduleRule, Long>? {
+        for (rule in rules) {
+            if (!rule.enabled) continue
+            val endMs = activeWindowEndMs(rule.daysMask, rule.startMinutes, rule.endMinutes, now)
+            if (endMs != null) return rule to endMs
+        }
+        return null
+    }
+
+    private fun nextAutomationTransitionMs(
+        schedules: List<ScheduleRule>,
+        geofences: List<GeofenceRule>,
+        now: Long,
+    ): Long {
+        var soonest = Long.MAX_VALUE
+        for (rule in schedules) {
+            if (!rule.enabled) continue
+            val candidate = nextWindowTransitionMs(rule.daysMask, rule.startMinutes, rule.endMinutes, now)
+            if (candidate < soonest) soonest = candidate
+        }
+        for (geo in geofences) {
+            if (!geo.enabled || !geo.hasTimeWindow) continue
+            val candidate = nextWindowTransitionMs(geo.daysMask, geo.startMinutes, geo.endMinutes, now)
+            if (candidate < soonest) soonest = candidate
         }
         return soonest
     }
@@ -302,6 +361,7 @@ object AutomationManager {
     fun evaluateSchedulesAndReschedule(context: Context) {
         val appContext = context.applicationContext
         val rules = getSchedules(appContext)
+        val geofences = getGeofences(appContext)
         val now = System.currentTimeMillis()
         val alarm = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = automationPendingIntent(appContext)
@@ -329,11 +389,11 @@ object AutomationManager {
         } else {
             if (activeSource.startsWith("schedule:")) {
                 SilentTimerManager.releaseAutomationMute(appContext, activeSource)
-                evaluateGeofenceIfInside(appContext)
             }
+            evaluateGeofenceIfInside(appContext, now)
         }
 
-        val nextTransition = nextScheduleTransitionMs(rules, now)
+        val nextTransition = nextAutomationTransitionMs(rules, geofences, now)
         if (nextTransition != Long.MAX_VALUE) {
             SilentTimerManager.scheduleExactOrFallbackAlarm(
                 context = appContext,
@@ -354,24 +414,53 @@ object AutomationManager {
         val appContext = context.applicationContext
         if (SilentTimerManager.isManualTimerActive(appContext)) return
         evaluateSchedulesAndReschedule(appContext)
-        if (SilentTimerManager.getActiveSource(appContext).isEmpty()) {
-            evaluateGeofenceIfInside(appContext)
-        }
     }
 
-    private fun evaluateGeofenceIfInside(context: Context) {
-        val insideId = SilentTimerManager.prefs(context).getString(KEY_INSIDE_GEOFENCE_ID, "") ?: ""
-        if (insideId.isEmpty()) return
-        val rule = getGeofences(context).firstOrNull { it.id == insideId && it.enabled } ?: return
+    private fun geofenceWindowDeadline(rule: GeofenceRule, now: Long): Long? {
+        if (rule.hasTimeWindow) {
+            return activeWindowEndMs(rule.daysMask, rule.startMinutes, rule.endMinutes, now)
+        }
         val bit = dayBitForCalendar(Calendar.getInstance().get(Calendar.DAY_OF_WEEK))
-        if ((rule.daysMask and bit) == 0) return
+        return if ((rule.daysMask and bit) != 0) 0L else null
+    }
+
+    private fun evaluateGeofenceIfInside(context: Context, now: Long = System.currentTimeMillis()) {
+        if (SilentTimerManager.isManualTimerActive(context)) return
+        val currentSource = SilentTimerManager.getActiveSource(context)
+        if (currentSource.startsWith("schedule:")) return
+
+        val insideId = SilentTimerManager.prefs(context).getString(KEY_INSIDE_GEOFENCE_ID, "") ?: ""
+        val rule = if (insideId.isNotEmpty()) {
+            getGeofences(context).firstOrNull { it.id == insideId && it.enabled }
+        } else null
+
+        if (rule == null) {
+            if (currentSource.startsWith("geofence:")) {
+                SilentTimerManager.releaseAutomationMute(context, currentSource)
+            }
+            return
+        }
+
+        val source = "geofence:${rule.id}"
+        if (currentSource.startsWith("geofence:") && currentSource != source) {
+            SilentTimerManager.releaseAutomationMute(context, currentSource)
+        }
+
+        val deadlineMs = geofenceWindowDeadline(rule, now)
+        if (deadlineMs == null) {
+            if (SilentTimerManager.getActiveSource(context) == source) {
+                SilentTimerManager.releaseAutomationMute(context, source)
+            }
+            return
+        }
+
         SilentTimerManager.applyAutomationMute(
             context = context,
-            source = "geofence:${rule.id}",
+            source = source,
             label = rule.name,
             targetMode = rule.targetMode,
             restoreMode = rule.restoreMode,
-            deadlineMs = 0L,
+            deadlineMs = deadlineMs,
         )
     }
 
@@ -487,19 +576,7 @@ object AutomationManager {
         if (entering) {
             p.edit().putString(KEY_INSIDE_GEOFENCE_ID, rule.id).commit()
             SilentTimerManager.clearSuppressedForSource(appContext, source)
-            val bit = dayBitForCalendar(Calendar.getInstance().get(Calendar.DAY_OF_WEEK))
-            if ((rule.daysMask and bit) == 0) return
-            if (SilentTimerManager.isManualTimerActive(appContext)) return
-            // Active time schedule keeps control if already running; geofence engages when free.
-            if (SilentTimerManager.getActiveSource(appContext).startsWith("schedule:")) return
-            SilentTimerManager.applyAutomationMute(
-                context = appContext,
-                source = source,
-                label = rule.name,
-                targetMode = rule.targetMode,
-                restoreMode = rule.restoreMode,
-                deadlineMs = 0L,
-            )
+            evaluateGeofenceIfInside(appContext)
         } else {
             if (p.getString(KEY_INSIDE_GEOFENCE_ID, "") == rule.id) {
                 p.edit().remove(KEY_INSIDE_GEOFENCE_ID).commit()
@@ -609,6 +686,65 @@ object AutomationManager {
         } catch (e: SecurityException) {
             Log.w(TAG, "Location capture failed", e)
             finish(null)
+        }
+    }
+
+    private fun formatAddresses(addresses: List<Address>): List<Map<String, Any>> {
+        return addresses.mapNotNull { addr ->
+            val line = (0..addr.maxAddressLineIndex)
+                .mapNotNull { idx -> addr.getAddressLine(idx)?.takeIf { it.isNotBlank() } }
+                .joinToString(", ")
+                .ifBlank { listOfNotNull(addr.featureName, addr.locality, addr.adminArea).joinToString(", ") }
+            val title = addr.featureName
+                ?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
+                ?: line.substringBefore(',').trim().ifBlank { "Location" }
+            mapOf(
+                "name" to title,
+                "address" to line.ifBlank { "${addr.latitude}, ${addr.longitude}" },
+                "latitude" to addr.latitude,
+                "longitude" to addr.longitude,
+            )
+        }
+    }
+
+    fun searchPlaceCoordinates(
+        context: Context,
+        query: String,
+        onComplete: (List<Map<String, Any>>) -> Unit,
+    ) {
+        val trimmed = query.trim()
+        val handler = Handler(Looper.getMainLooper())
+        if (trimmed.isEmpty() || !Geocoder.isPresent()) {
+            handler.post { onComplete(emptyList()) }
+            return
+        }
+        val geocoder = Geocoder(context, Locale.getDefault())
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                geocoder.getFromLocationName(trimmed, 5, object : Geocoder.GeocodeListener {
+                    override fun onGeocode(addresses: MutableList<Address>) {
+                        val mapped = formatAddresses(addresses)
+                        handler.post { onComplete(mapped) }
+                    }
+
+                    override fun onError(errorMessage: String?) {
+                        handler.post { onComplete(emptyList()) }
+                    }
+                })
+            } else {
+                Thread {
+                    val mapped = try {
+                        @Suppress("DEPRECATION")
+                        formatAddresses(geocoder.getFromLocationName(trimmed, 5) ?: emptyList())
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    handler.post { onComplete(mapped) }
+                }.start()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Geocoder lookup failed for '$trimmed'", e)
+            handler.post { onComplete(emptyList()) }
         }
     }
 

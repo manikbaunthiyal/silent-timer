@@ -138,6 +138,72 @@ class MainActivity : FlutterActivity() {
                         result.success(loc)
                     }
                 }
+                "searchLocation" -> {
+                    val query = call.argument<String>("query") ?: ""
+                    AutomationManager.searchPlaceCoordinates(this, query) { items ->
+                        result.success(items)
+                    }
+                }
+                "openMapPicker" -> {
+                    val query = (call.argument<String>("query") ?: "").trim()
+                    val lat = call.argument<Double>("latitude")
+                    val lng = call.argument<Double>("longitude")
+                    val uri = when {
+                        lat != null && lng != null ->
+                            Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(query.ifBlank { "Selected Place" })})")
+                        query.isNotEmpty() -> Uri.parse("geo:0,0?q=${Uri.encode(query)}")
+                        else -> Uri.parse("geo:0,0?q=")
+                    }
+                    val mapIntent = Intent(Intent.ACTION_VIEW, uri)
+                    val chooser = Intent.createChooser(mapIntent, "Pick Location in Maps")
+                    val opened = try {
+                        startActivity(chooser)
+                        true
+                    } catch (_: Exception) {
+                        try {
+                            startActivity(mapIntent)
+                            true
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    result.success(opened)
+                }
+                "getPendingSharedLocation" -> {
+                    val action = intent?.action
+                    val payload = when (action) {
+                        Intent.ACTION_SEND -> {
+                            val raw = intent?.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+                            val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""
+                            if (raw.isNotBlank() || subject.isNotBlank()) {
+                                mapOf("raw" to raw, "title" to subject)
+                            } else null
+                        }
+                        Intent.ACTION_VIEW -> {
+                            val data = intent?.dataString ?: ""
+                            if (data.startsWith("geo:", ignoreCase = true)) {
+                                mapOf("raw" to data, "title" to "")
+                            } else null
+                        }
+                        else -> null
+                    }
+                    result.success(payload)
+                }
+                "clearPendingSharedLocation" -> {
+                    if (intent?.action == Intent.ACTION_SEND ||
+                        (intent?.action == Intent.ACTION_VIEW &&
+                            intent?.dataString?.startsWith("geo:", ignoreCase = true) == true)
+                    ) {
+                        val cleaned = (intent?.let { Intent(it) } ?: Intent()).apply {
+                            action = null
+                            data = null
+                            removeExtra(Intent.EXTRA_TEXT)
+                            removeExtra(Intent.EXTRA_SUBJECT)
+                        }
+                        setIntent(cleaned)
+                    }
+                    result.success(true)
+                }
                 "getLaunchAction" -> result.success(intent?.action)
                 "clearLaunchAction" -> {
                     val cleaned = (intent?.let { Intent(it) } ?: Intent()).apply { action = null }
