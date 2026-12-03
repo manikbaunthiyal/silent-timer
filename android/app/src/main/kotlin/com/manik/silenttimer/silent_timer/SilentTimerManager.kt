@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
@@ -23,20 +24,40 @@ object SilentTimerManager {
     private const val TAG = "SilentTimer"
     private const val PREFS = "silent_timer_prefs"
     private const val KEY_PREVIOUS_MODE = "previous_mode"
+    private const val KEY_APPLIED_MODE = "applied_mode"
     private const val KEY_DEADLINE = "deadline"
     private const val KEY_TOTAL_DURATION_MS = "total_duration_ms"
     private const val KEY_SESSION = "session"
+    private const val KEY_ACTIVE_SOURCE = "active_source"
+    private const val KEY_ACTIVE_LABEL = "active_label"
+    private const val KEY_RULE_RESTORE_MODE = "rule_restore_mode"
+    private const val KEY_SUPPRESSED_SOURCE = "suppressed_source"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_LAYOUT_STYLE = "layout_style"
     private const val KEY_EXTRA_PRESET_MINUTES = "extra_preset_minutes"
+    private const val KEY_TARGET_MODE = "target_mode"
+    private const val KEY_RESTORE_MODE = "restore_mode"
+    private const val KEY_COMPLETION_HAPTIC = "completion_haptic"
+    private const val KEY_RECENT_CUSTOM = "recent_custom_minutes"
+
     private const val REQUEST_CODE = 7105
     private const val SHOW_INTENT_REQUEST_CODE = 7107
     const val POST_NOTIFICATIONS_REQUEST_CODE = 7108
+    const val LOCATION_PERMISSION_REQUEST_CODE = 7112
+    const val BACKGROUND_LOCATION_REQUEST_CODE = 7113
+
     const val EXTRA_SESSION = "session"
     const val ACTION_STOP_TIMER = "com.manik.silenttimer.ACTION_STOP_TIMER"
+    const val ACTION_EXTEND_5 = "com.manik.silenttimer.ACTION_EXTEND_5"
+    const val ACTION_EXTEND_10 = "com.manik.silenttimer.ACTION_EXTEND_10"
+    const val ACTION_WIDGET_START = "com.manik.silenttimer.ACTION_WIDGET_START"
     const val ACTION_TIMER_EXPIRED = "com.manik.silenttimer.ACTION_TIMER_EXPIRED"
+    const val ACTION_AUTOMATION_ALARM = "com.manik.silenttimer.ACTION_AUTOMATION_ALARM"
+    const val ACTION_GEOFENCE_EVENT = "com.manik.silenttimer.ACTION_GEOFENCE_EVENT"
 
-    private fun prefs(context: Context) =
+    private val DEFAULT_PRESETS = setOf(5, 15, 30, 60, 120)
+
+    internal fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun audioManager(context: Context) =
@@ -56,6 +77,16 @@ object SilentTimerManager {
         AudioManager.RINGER_MODE_VIBRATE -> "VIBRATE"
         AudioManager.RINGER_MODE_SILENT -> "SILENT"
         else -> "UNKNOWN($mode)"
+    }
+
+    private fun ringerIntForTarget(targetMode: String): Int =
+        if (targetMode == "silent") AudioManager.RINGER_MODE_SILENT
+        else AudioManager.RINGER_MODE_VIBRATE
+
+    private fun setRingerIfNeeded(audio: AudioManager, mode: Int): Boolean {
+        if (audio.ringerMode == mode) return false
+        audio.ringerMode = mode
+        return true
     }
 
     fun hasPermission(context: Context): Boolean {
@@ -90,7 +121,7 @@ object SilentTimerManager {
         }
     }
 
-    private fun safeLaunchSettings(context: Context, vararg intents: Intent) {
+    internal fun safeLaunchSettings(context: Context, vararg intents: Intent) {
         val appContext = context.applicationContext
         val appDetails = Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -146,15 +177,22 @@ object SilentTimerManager {
     @Synchronized
     fun getActiveSession(context: Context): Long {
         val p = prefs(context)
-        val deadline = p.getLong(KEY_DEADLINE, 0L)
-        if (deadline <= 0L) return -1L
+        val source = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
+        if (source.isEmpty()) return -1L
         return p.getLong(KEY_SESSION, -1L)
     }
 
     @Synchronized
-    fun getActiveDeadline(context: Context): Long {
-        return prefs(context).getLong(KEY_DEADLINE, 0L)
-    }
+    fun getActiveDeadline(context: Context): Long =
+        prefs(context).getLong(KEY_DEADLINE, 0L)
+
+    @Synchronized
+    fun getActiveSource(context: Context): String =
+        prefs(context).getString(KEY_ACTIVE_SOURCE, "") ?: ""
+
+    @Synchronized
+    fun getActiveLabel(context: Context): String =
+        prefs(context).getString(KEY_ACTIVE_LABEL, "") ?: ""
 
     @Synchronized
     fun getTotalDurationMs(context: Context): Long {
@@ -163,15 +201,11 @@ object SilentTimerManager {
         return p.getLong(KEY_TOTAL_DURATION_MS, 0L)
     }
 
-    fun getThemeMode(context: Context): String {
-        return prefs(context).getString(KEY_THEME_MODE, "system") ?: "system"
-    }
+    fun getThemeMode(context: Context): String =
+        prefs(context).getString(KEY_THEME_MODE, "system") ?: "system"
 
     fun setThemeMode(context: Context, mode: String): Boolean {
-        val normalized = when (mode) {
-            "light", "dark", "system" -> mode
-            else -> "system"
-        }
+        val normalized = if (mode in setOf("light", "dark", "system")) mode else "system"
         return prefs(context).edit().putString(KEY_THEME_MODE, normalized).commit()
     }
 
@@ -197,7 +231,81 @@ object SilentTimerManager {
         } else {
             editor.remove(KEY_EXTRA_PRESET_MINUTES)
         }
-        return editor.commit()
+        val ok = editor.commit()
+        SilentWidgetProvider.requestRefresh(context.applicationContext)
+        return ok
+    }
+
+    fun getTargetMode(context: Context): String {
+        val saved = prefs(context).getString(KEY_TARGET_MODE, "vibrate")
+        return if (saved == "silent") "silent" else "vibrate"
+    }
+
+    fun setTargetMode(context: Context, mode: String): Boolean {
+        val normalized = if (mode == "silent") "silent" else "vibrate"
+        val ok = prefs(context).edit().putString(KEY_TARGET_MODE, normalized).commit()
+        SilentWidgetProvider.requestRefresh(context.applicationContext)
+        return ok
+    }
+
+    fun getRestoreMode(context: Context): String {
+        val saved = prefs(context).getString(KEY_RESTORE_MODE, "previous")
+        return if (saved == "ring") "ring" else "previous"
+    }
+
+    fun setRestoreMode(context: Context, mode: String): Boolean {
+        val normalized = if (mode == "ring") "ring" else "previous"
+        return prefs(context).edit().putString(KEY_RESTORE_MODE, normalized).commit()
+    }
+
+    fun getCompletionHaptic(context: Context): String {
+        val saved = prefs(context).getString(KEY_COMPLETION_HAPTIC, "double")
+        return if (saved in setOf("double", "single", "off")) saved!! else "double"
+    }
+
+    fun setCompletionHaptic(context: Context, pattern: String): Boolean {
+        val normalized = if (pattern in setOf("double", "single", "off")) pattern else "double"
+        return prefs(context).edit().putString(KEY_COMPLETION_HAPTIC, normalized).commit()
+    }
+
+    fun getRecentDurations(context: Context): List<Int> {
+        val raw = prefs(context).getString(KEY_RECENT_CUSTOM, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..1440 && !DEFAULT_PRESETS.contains(it) }
+            .distinct()
+            .take(3)
+    }
+
+    private fun recordRecentDuration(context: Context, minutes: Int) {
+        if (minutes !in 1..1440 || DEFAULT_PRESETS.contains(minutes)) return
+        val updated = (listOf(minutes) + getRecentDurations(context)).distinct().take(3)
+        prefs(context).edit()
+            .putString(KEY_RECENT_CUSTOM, updated.joinToString(","))
+            .commit()
+    }
+
+    fun getWidgetPresetMinutes(context: Context): Int {
+        val extra = getExtraPresetMinutes(context)
+        return if (extra > 0) extra else 15
+    }
+
+    private fun desiredRestoreRingerMode(p: SharedPreferences, context: Context): Int {
+        val overrideRule = p.getString(KEY_RULE_RESTORE_MODE, null)
+        val effective = overrideRule ?: getRestoreMode(context)
+        return if (effective == "ring") {
+            AudioManager.RINGER_MODE_NORMAL
+        } else {
+            p.getInt(KEY_PREVIOUS_MODE, AudioManager.RINGER_MODE_NORMAL)
+        }
+    }
+
+    @Synchronized
+    fun isManualTimerActive(context: Context): Boolean {
+        val p = prefs(context)
+        return p.getString(KEY_ACTIVE_SOURCE, "") == "manual" &&
+            p.getLong(KEY_DEADLINE, 0L) > System.currentTimeMillis()
     }
 
     @Synchronized
@@ -213,79 +321,124 @@ object SilentTimerManager {
         val p = prefs(appContext)
         val audio = audioManager(appContext)
         val now = System.currentTimeMillis()
+        val activeSource = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
         val oldDeadline = p.getLong(KEY_DEADLINE, 0L)
 
-        val previousMode = if (p.contains(KEY_PREVIOUS_MODE) && oldDeadline > now) {
+        // Preserve original pre-mute ringer mode if extending or overriding an existing mute session.
+        val previousMode = if (p.contains(KEY_PREVIOUS_MODE) &&
+            (oldDeadline > now || activeSource.isNotEmpty())
+        ) {
             p.getInt(KEY_PREVIOUS_MODE, audio.ringerMode)
         } else {
             audio.ringerMode
         }
 
+        val targetMode = getTargetMode(appContext)
+        val appliedMode = ringerIntForTarget(targetMode)
         val session = p.getLong(KEY_SESSION, 0L) + 1L
         val totalDurationMs = durationMinutes * 60_000L
         val deadline = now + totalDurationMs
 
         p.edit()
             .putInt(KEY_PREVIOUS_MODE, previousMode)
+            .putInt(KEY_APPLIED_MODE, appliedMode)
             .putLong(KEY_DEADLINE, deadline)
             .putLong(KEY_TOTAL_DURATION_MS, totalDurationMs)
             .putLong(KEY_SESSION, session)
+            .putString(KEY_ACTIVE_SOURCE, "manual")
+            .remove(KEY_ACTIVE_LABEL)
+            .remove(KEY_RULE_RESTORE_MODE)
+            .remove(KEY_SUPPRESSED_SOURCE)
             .commit()
 
         try {
-            audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
+            setRingerIfNeeded(audio, appliedMode)
         } catch (e: SecurityException) {
-            Log.w(TAG, "Unable to set ringer mode to vibrate", e)
-            p.edit()
-                .remove(KEY_DEADLINE)
-                .remove(KEY_PREVIOUS_MODE)
-                .commit()
+            Log.w(TAG, "Unable to set ringer mode", e)
+            clearActiveTimer(p, session)
             openPermissionSettings(appContext)
             return false
         }
 
-        Log.i(TAG, "START: saved=${modeName(previousMode)}, session=$session, duration=$durationMinutes")
+        recordRecentDuration(appContext, durationMinutes)
+        Log.i(TAG, "START: saved=${modeName(previousMode)}, applied=${modeName(appliedMode)}, session=$session, min=$durationMinutes")
         scheduleRestore(appContext, deadline, session)
         SilentTimerService.start(appContext, deadline, session)
-        SilentTileService.requestRefresh(appContext)
+        notifySurfaces(appContext)
         return true
     }
 
-    /** Stops the active timer, cancels alarms/service, and restores the saved ringer mode. */
+    @Synchronized
+    fun extend(context: Context, extraMinutes: Int): Boolean {
+        val appContext = context.applicationContext
+        if (extraMinutes !in 1..720) return false
+
+        val p = prefs(appContext)
+        val now = System.currentTimeMillis()
+        val deadline = p.getLong(KEY_DEADLINE, 0L)
+        if (deadline <= now) return false
+
+        val newDeadline = (deadline + extraMinutes * 60_000L).coerceAtMost(now + 1440 * 60_000L)
+        val remainingBefore = (deadline - now).coerceAtLeast(0L)
+        val totalBefore = p.getLong(KEY_TOTAL_DURATION_MS, remainingBefore).coerceAtLeast(remainingBefore)
+        val newTotal = totalBefore + (newDeadline - deadline).coerceAtLeast(0L)
+        val oldSession = p.getLong(KEY_SESSION, 0L)
+        val newSession = oldSession + 1L
+
+        cancelAlarm(appContext, oldSession)
+        p.edit()
+            .putLong(KEY_DEADLINE, newDeadline)
+            .putLong(KEY_TOTAL_DURATION_MS, newTotal)
+            .putLong(KEY_SESSION, newSession)
+            .putString(KEY_ACTIVE_SOURCE, "manual")
+            .remove(KEY_RULE_RESTORE_MODE)
+            .commit()
+
+        Log.i(TAG, "EXTEND: +${extraMinutes}m -> session=$newSession")
+        scheduleRestore(appContext, newDeadline, newSession)
+        SilentTimerService.start(appContext, newDeadline, newSession)
+        notifySurfaces(appContext)
+        return true
+    }
+
+    /** Stops the active timer or automation mute, cancels alarms/service, and restores sound idempotently. */
     @Synchronized
     fun stop(context: Context): Boolean {
         val appContext = context.applicationContext
         val p = prefs(appContext)
+        val activeSource = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
         val deadline = p.getLong(KEY_DEADLINE, 0L)
         val currentSession = p.getLong(KEY_SESSION, 0L)
-        if (deadline <= 0L) {
+        if (deadline <= 0L && activeSource.isEmpty()) {
             SilentTimerService.stop(appContext)
-            SilentTileService.requestRefresh(appContext)
+            notifySurfaces(appContext)
             return true
         }
 
-        val previousMode = p.getInt(KEY_PREVIOUS_MODE, AudioManager.RINGER_MODE_NORMAL)
-
+        val desiredRestore = desiredRestoreRingerMode(p, appContext)
         cancelAlarm(appContext, currentSession)
         SilentTimerService.stop(appContext)
 
+        if (activeSource.startsWith("schedule:") || activeSource.startsWith("geofence:")) {
+            p.edit().putString(KEY_SUPPRESSED_SOURCE, activeSource).commit()
+        }
+
+        clearActiveTimer(p, currentSession)
+
         if (!hasPermission(appContext)) {
-            Log.w(TAG, "Stop: notification policy access missing; clearing timer state")
-            clearActiveTimer(p, currentSession)
-            SilentTileService.requestRefresh(appContext)
+            Log.w(TAG, "Stop: notification policy access missing; cleared timer state")
+            notifySurfaces(appContext)
             return false
         }
 
         return try {
-            audioManager(appContext).ringerMode = previousMode
-            clearActiveTimer(p, currentSession)
-            SilentTileService.requestRefresh(appContext)
-            Log.i(TAG, "STOP SUCCESS: restored=${modeName(previousMode)}")
+            val changed = setRingerIfNeeded(audioManager(appContext), desiredRestore)
+            notifySurfaces(appContext)
+            Log.i(TAG, "STOP SUCCESS: target=${modeName(desiredRestore)}, changed=$changed")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Stop failed while restoring sound mode", e)
-            clearActiveTimer(p, currentSession)
-            SilentTileService.requestRefresh(appContext)
+            notifySurfaces(appContext)
             false
         }
     }
@@ -295,14 +448,12 @@ object SilentTimerManager {
         val appContext = context.applicationContext
         val p = prefs(appContext)
         val activeSession = p.getLong(KEY_SESSION, -1L)
-        if (activeSession != session) {
-            return
-        }
+        if (activeSession != session) return
 
         val deadline = p.getLong(KEY_DEADLINE, 0L)
         if (deadline <= 0L) {
             SilentTimerService.stop(appContext)
-            SilentTileService.requestRefresh(appContext)
+            notifySurfaces(appContext)
             return
         }
 
@@ -312,65 +463,178 @@ object SilentTimerManager {
             return
         }
 
-        // Claim completion immediately so concurrent service/alarm callbacks cannot double-fire.
-        val previousMode = p.getInt(KEY_PREVIOUS_MODE, AudioManager.RINGER_MODE_NORMAL)
+        val desiredRestore = desiredRestoreRingerMode(p, appContext)
+        val appliedMode = p.getInt(KEY_APPLIED_MODE, -1)
+        val audio = audioManager(appContext)
+        val userModifiedManually = appliedMode != -1 && audio.ringerMode != appliedMode
+
         clearActiveTimer(p, session)
         cancelAlarm(appContext, session)
         SilentTimerService.stop(appContext)
 
-        if (vibrateOnEnd) {
-            vibrateCompletionAlert(appContext)
-        }
-
-        if (hasPermission(appContext)) {
-            try {
-                audioManager(appContext).ringerMode = previousMode
-                Log.i(TAG, "RESTORE SUCCESS: mode=${modeName(previousMode)}")
-            } catch (e: Exception) {
-                Log.e(TAG, "Restore failed", e)
-            }
+        if (userModifiedManually) {
+            Log.i(TAG, "RESTORE SKIPPED: user manually set ${modeName(audio.ringerMode)}")
         } else {
-            Log.w(TAG, "Restore skipped: notification policy access missing")
+            if (vibrateOnEnd) vibrateCompletionAlert(appContext)
+            if (hasPermission(appContext)) {
+                try {
+                    val changed = setRingerIfNeeded(audio, desiredRestore)
+                    Log.i(TAG, "RESTORE: target=${modeName(desiredRestore)}, changed=$changed")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Restore failed", e)
+                }
+            } else {
+                Log.w(TAG, "Restore skipped: notification policy access missing")
+            }
         }
 
-        SilentTileService.requestRefresh(appContext)
+        AutomationManager.evaluateAfterManualEnd(appContext)
+        notifySurfaces(appContext)
+    }
+
+    @Synchronized
+    fun applyAutomationMute(
+        context: Context,
+        source: String,
+        label: String,
+        targetMode: String,
+        restoreMode: String,
+        deadlineMs: Long,
+    ): Boolean {
+        val appContext = context.applicationContext
+        if (!hasPermission(appContext)) return false
+
+        val p = prefs(appContext)
+        val now = System.currentTimeMillis()
+        val currentSource = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
+        val currentDeadline = p.getLong(KEY_DEADLINE, 0L)
+
+        // Manual quick/custom timer always has higher priority than schedules and geofences.
+        if (currentSource == "manual" && currentDeadline > now) return false
+        if (p.getString(KEY_SUPPRESSED_SOURCE, "") == source) return false
+
+        val audio = audioManager(appContext)
+        val desiredApplied = ringerIntForTarget(targetMode)
+        val previousMode = if (p.contains(KEY_PREVIOUS_MODE) && currentSource.isNotEmpty()) {
+            p.getInt(KEY_PREVIOUS_MODE, audio.ringerMode)
+        } else {
+            audio.ringerMode
+        }
+
+        val totalMs = if (deadlineMs > now) deadlineMs - now else 0L
+        val session = p.getLong(KEY_SESSION, 0L) + 1L
+
+        p.edit()
+            .putInt(KEY_PREVIOUS_MODE, previousMode)
+            .putInt(KEY_APPLIED_MODE, desiredApplied)
+            .putLong(KEY_DEADLINE, deadlineMs)
+            .putLong(KEY_TOTAL_DURATION_MS, totalMs)
+            .putLong(KEY_SESSION, session)
+            .putString(KEY_ACTIVE_SOURCE, source)
+            .putString(KEY_ACTIVE_LABEL, label)
+            .putString(KEY_RULE_RESTORE_MODE, restoreMode)
+            .commit()
+
+        try {
+            setRingerIfNeeded(audio, desiredApplied)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Automation mute blocked for $source", e)
+            clearActiveTimer(p, session)
+            return false
+        }
+
+        SilentTimerService.start(appContext, deadlineMs, session)
+        notifySurfaces(appContext)
+        return true
+    }
+
+    @Synchronized
+    fun releaseAutomationMute(context: Context, sourcePrefixOrExact: String) {
+        val appContext = context.applicationContext
+        val p = prefs(appContext)
+        val suppressed = p.getString(KEY_SUPPRESSED_SOURCE, "") ?: ""
+        if (suppressed == sourcePrefixOrExact || suppressed.startsWith(sourcePrefixOrExact)) {
+            p.edit().remove(KEY_SUPPRESSED_SOURCE).commit()
+        }
+
+        val activeSource = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
+        if (activeSource.isEmpty() || activeSource == "manual") return
+        if (activeSource != sourcePrefixOrExact && !activeSource.startsWith(sourcePrefixOrExact)) return
+
+        val currentSession = p.getLong(KEY_SESSION, 0L)
+        val desiredRestore = desiredRestoreRingerMode(p, appContext)
+        val appliedMode = p.getInt(KEY_APPLIED_MODE, -1)
+        val audio = audioManager(appContext)
+        val userModifiedManually = appliedMode != -1 && audio.ringerMode != appliedMode
+
+        clearActiveTimer(p, currentSession)
+        cancelAlarm(appContext, currentSession)
+        SilentTimerService.stop(appContext)
+
+        if (!userModifiedManually && hasPermission(appContext)) {
+            try {
+                setRingerIfNeeded(audio, desiredRestore)
+            } catch (e: Exception) {
+                Log.e(TAG, "Automation restore failed", e)
+            }
+        }
+        notifySurfaces(appContext)
+    }
+
+    @Synchronized
+    fun clearSuppressedForSource(context: Context, source: String) {
+        val p = prefs(context)
+        if (p.getString(KEY_SUPPRESSED_SOURCE, "") == source) {
+            p.edit().remove(KEY_SUPPRESSED_SOURCE).commit()
+        }
     }
 
     @Synchronized
     fun syncStateOnBoot(context: Context) {
         val appContext = context.applicationContext
         val p = prefs(appContext)
+        val activeSource = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
         val deadline = p.getLong(KEY_DEADLINE, 0L)
-        if (deadline <= 0L) return
-
         val session = p.getLong(KEY_SESSION, -1L)
-        if (session <= 0L) return
 
-        val now = System.currentTimeMillis()
-        if (now >= deadline) {
-            completeIfDue(appContext, session, vibrateOnEnd = true)
-            return
-        }
-
-        if (hasPermission(appContext)) {
-            try {
-                audioManager(appContext).ringerMode = AudioManager.RINGER_MODE_VIBRATE
-            } catch (e: Exception) {
-                Log.w(TAG, "Unable to re-apply vibrate mode on boot", e)
+        if (activeSource == "manual" && deadline > 0L && session > 0L) {
+            val now = System.currentTimeMillis()
+            if (now >= deadline) {
+                completeIfDue(appContext, session, vibrateOnEnd = true)
+            } else {
+                val applied = p.getInt(KEY_APPLIED_MODE, ringerIntForTarget(getTargetMode(appContext)))
+                if (hasPermission(appContext)) {
+                    try {
+                        setRingerIfNeeded(audioManager(appContext), applied)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Unable to re-apply mode on boot", e)
+                    }
+                }
+                scheduleRestore(appContext, deadline, session)
+                SilentTimerService.start(appContext, deadline, session)
             }
         }
-        scheduleRestore(appContext, deadline, session)
-        SilentTimerService.start(appContext, deadline, session)
-        SilentTileService.requestRefresh(appContext)
+
+        AutomationManager.syncAllOnBoot(appContext)
+        notifySurfaces(appContext)
     }
 
-    private fun clearActiveTimer(p: android.content.SharedPreferences, session: Long) {
+    private fun clearActiveTimer(p: SharedPreferences, session: Long) {
         p.edit()
             .putLong(KEY_SESSION, session + 1L)
             .remove(KEY_DEADLINE)
             .remove(KEY_TOTAL_DURATION_MS)
             .remove(KEY_PREVIOUS_MODE)
+            .remove(KEY_APPLIED_MODE)
+            .remove(KEY_ACTIVE_SOURCE)
+            .remove(KEY_ACTIVE_LABEL)
+            .remove(KEY_RULE_RESTORE_MODE)
             .commit()
+    }
+
+    private fun notifySurfaces(context: Context) {
+        SilentTileService.requestRefresh(context)
+        SilentWidgetProvider.requestRefresh(context)
     }
 
     private fun alarmPendingIntent(context: Context, session: Long): PendingIntent {
@@ -397,9 +661,21 @@ object SilentTimerManager {
     }
 
     private fun scheduleRestore(context: Context, deadline: Long, session: Long) {
-        val pendingIntent = alarmPendingIntent(context, session)
-        val alarm = alarmManager(context)
+        scheduleExactOrFallbackAlarm(
+            context = context,
+            triggerAtMs = deadline,
+            pendingIntent = alarmPendingIntent(context, session),
+            tagLabel = "timer session=$session",
+        )
+    }
 
+    internal fun scheduleExactOrFallbackAlarm(
+        context: Context,
+        triggerAtMs: Long,
+        pendingIntent: PendingIntent,
+        tagLabel: String,
+    ) {
+        val alarm = alarmManager(context)
         if (canScheduleExactAlarms(context)) {
             try {
                 val showIntent = PendingIntent.getActivity(
@@ -411,42 +687,44 @@ object SilentTimerManager {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 alarm.setAlarmClock(
-                    AlarmManager.AlarmClockInfo(deadline, showIntent),
+                    AlarmManager.AlarmClockInfo(triggerAtMs, showIntent),
                     pendingIntent
                 )
-                Log.i(TAG, "AlarmClock scheduled: session=$session")
+                Log.i(TAG, "AlarmClock scheduled: $tagLabel")
                 return
             } catch (e: SecurityException) {
-                Log.w(TAG, "AlarmClock scheduling blocked; falling back", e)
+                Log.w(TAG, "AlarmClock blocked for $tagLabel; falling back", e)
             }
 
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadline, pendingIntent)
+                    alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
                 } else {
-                    alarm.setExact(AlarmManager.RTC_WAKEUP, deadline, pendingIntent)
+                    alarm.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
                 }
-                Log.i(TAG, "Exact alarm scheduled: session=$session")
+                Log.i(TAG, "Exact alarm scheduled: $tagLabel")
                 return
             } catch (e: SecurityException) {
-                Log.w(TAG, "Exact alarm scheduling blocked; using inexact idle fallback", e)
+                Log.w(TAG, "Exact alarm blocked for $tagLabel; fallback", e)
             }
         }
 
-        // Fallback when exact alarm permission is unavailable on Android 12+ OEM devices.
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadline, pendingIntent)
+                alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
             } else {
-                alarm.set(AlarmManager.RTC_WAKEUP, deadline, pendingIntent)
+                alarm.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
             }
-            Log.i(TAG, "Fallback allow-while-idle alarm scheduled: session=$session")
+            Log.i(TAG, "Inexact fallback alarm scheduled: $tagLabel")
         } catch (e: Exception) {
-            Log.e(TAG, "Fallback alarm scheduling failed", e)
+            Log.e(TAG, "Alarm scheduling failed for $tagLabel", e)
         }
     }
 
     private fun vibrateCompletionAlert(context: Context) {
+        val patternName = getCompletionHaptic(context)
+        if (patternName == "off") return
+
         try {
             val vibrator: Vibrator? =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -460,6 +738,16 @@ object SilentTimerManager {
                 }
 
             if (vibrator == null || !vibrator.hasVibrator()) return
+
+            if (patternName == "single") {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(200L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(200L)
+                }
+                return
+            }
 
             val pattern = longArrayOf(0, 250, 150, 250)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

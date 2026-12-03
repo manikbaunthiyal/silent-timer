@@ -16,6 +16,14 @@ void main() {
   String savedThemeMode = 'system';
   String savedLayoutStyle = 'clock';
   int savedExtraPresetMinutes = 0;
+  String savedTargetMode = 'vibrate';
+  String savedRestoreMode = 'previous';
+  String savedCompletionHaptic = 'double';
+  List<int> recentDurations = <int>[];
+  List<Map<String, dynamic>> schedules = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> geofences = <Map<String, dynamic>>[];
+  String activeSource = '';
+  String activeLabel = '';
 
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -28,6 +36,14 @@ void main() {
     savedThemeMode = 'system';
     savedLayoutStyle = 'clock';
     savedExtraPresetMinutes = 0;
+    savedTargetMode = 'vibrate';
+    savedRestoreMode = 'previous';
+    savedCompletionHaptic = 'double';
+    recentDurations = <int>[];
+    schedules = <Map<String, dynamic>>[];
+    geofences = <Map<String, dynamic>>[];
+    activeSource = '';
+    activeLabel = '';
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -37,6 +53,10 @@ void main() {
         case 'canScheduleExactAlarms':
         case 'hasNotificationPermission':
         case 'isIgnoringBatteryOptimizations':
+        case 'hasLocationPermission':
+        case 'hasBackgroundLocationPermission':
+        case 'requestLocationPermission':
+        case 'requestBackgroundLocationPermission':
           return true;
         case 'openPermissionSettings':
           openSettingsCalled = true;
@@ -45,6 +65,13 @@ void main() {
           return remainingMs;
         case 'getTotalDurationMs':
           return totalDurationMs;
+        case 'getActiveState':
+          return {
+            'remainingMs': remainingMs,
+            'totalDurationMs': totalDurationMs,
+            'source': activeSource,
+            'label': activeLabel,
+          };
         case 'getThemeMode':
           return savedThemeMode;
         case 'setThemeMode':
@@ -63,6 +90,44 @@ void main() {
           final args = call.arguments as Map<dynamic, dynamic>;
           savedExtraPresetMinutes = args['minutes'] as int;
           return true;
+        case 'getTargetMode':
+          return savedTargetMode;
+        case 'setTargetMode':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          savedTargetMode = args['mode'] as String;
+          return true;
+        case 'getRestoreMode':
+          return savedRestoreMode;
+        case 'setRestoreMode':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          savedRestoreMode = args['mode'] as String;
+          return true;
+        case 'getCompletionHaptic':
+          return savedCompletionHaptic;
+        case 'setCompletionHaptic':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          savedCompletionHaptic = args['pattern'] as String;
+          return true;
+        case 'getRecentDurations':
+          return recentDurations;
+        case 'getSchedules':
+          return schedules;
+        case 'saveSchedules':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          schedules = (args['schedules'] as List<dynamic>)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          return true;
+        case 'getGeofences':
+          return geofences;
+        case 'saveGeofences':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          geofences = (args['geofences'] as List<dynamic>)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          return true;
+        case 'getCurrentLocation':
+          return {'latitude': 12.9716, 'longitude': 77.5946, 'accuracy': 12};
         case 'getLaunchAction':
           return null;
         case 'startTimer':
@@ -70,11 +135,20 @@ void main() {
           startedMinutes = args['minutes'] as int;
           totalDurationMs = startedMinutes! * 60 * 1000;
           remainingMs = totalDurationMs;
+          activeSource = 'manual';
+          return true;
+        case 'extendTimer':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          final deltaMs = (args['minutes'] as int) * 60 * 1000;
+          remainingMs += deltaMs;
+          totalDurationMs += deltaMs;
           return true;
         case 'stopTimer':
           stopCalled = true;
           remainingMs = 0;
           totalDurationMs = 0;
+          activeSource = '';
+          activeLabel = '';
           return true;
         default:
           return null;
@@ -354,5 +428,94 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(haptics.last, 'HapticFeedbackType.lightImpact');
+  });
+
+  testWidgets('Extends active timer by +5m and shows end-time preview',
+      (WidgetTester tester) async {
+    recentDurations = [35];
+    await tester.pumpWidget(const SilentTimerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Custom'));
+    await tester.pumpAndSettle();
+    expect(find.text('35 min'), findsOneWidget);
+    expect(find.textContaining('Restores at '), findsOneWidget);
+
+    await tester.tap(find.text('35 min'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start 35 min'));
+    await tester.pumpAndSettle();
+    expect(find.text('35:00'), findsOneWidget);
+
+    await tester.tap(find.text('+5m'));
+    await tester.pumpAndSettle();
+    expect(find.text('40:00'), findsOneWidget);
+  });
+
+  testWidgets('Configures sound & haptics and saves schedule/place rules',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const SilentTimerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Full Silent'));
+    await tester.tap(find.text('Full Silent'));
+    await tester.pumpAndSettle();
+    expect(savedTargetMode, 'silent');
+
+    await tester.ensureVisible(find.text('Always Ring'));
+    await tester.tap(find.text('Always Ring'));
+    await tester.pumpAndSettle();
+    expect(savedRestoreMode, 'ring');
+
+    await tester.ensureVisible(find.text('Off'));
+    await tester.tap(find.text('Off'));
+    await tester.pumpAndSettle();
+    expect(savedCompletionHaptic, 'off');
+
+    await tester.ensureVisible(find.text('Schedules'));
+    await tester.tap(find.text('Schedules'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add Schedule'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.startsWith('Label') ?? false),
+      ),
+      'Focus Block',
+    );
+    await tester.ensureVisible(find.text('Save Schedule'));
+    await tester.tap(find.text('Save Schedule'));
+    await tester.pumpAndSettle();
+    expect(schedules.length, 1);
+    expect(schedules.first['label'], 'Focus Block');
+
+    await tester.tap(find.text('Done').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Location Places'));
+    await tester.tap(find.text('Location Places'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+ Add').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.startsWith('Place name') ?? false),
+      ),
+      'Office',
+    );
+    await tester.tap(find.text('Use Current GPS'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save Place'));
+    await tester.tap(find.text('Save Place'));
+    await tester.pumpAndSettle();
+    expect(geofences.length, 1);
+    expect(geofences.first['name'], 'Office');
   });
 }

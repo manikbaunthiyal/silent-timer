@@ -99,9 +99,15 @@ class SilentTileService : TileService() {
     private fun updateTileDisplay() {
         val tile = qsTile ?: return
         val remainingMs = SilentTimerManager.getRemainingTime(this)
+        val source = SilentTimerManager.getActiveSource(this)
         if (remainingMs > 0L) {
             tile.icon = createDigitIcon(formatTime(remainingMs))
             tile.label = "Silent Timer"
+            tile.state = Tile.STATE_ACTIVE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Tap to stop"
+        } else if (source.startsWith("geofence:")) {
+            tile.icon = createDigitIcon("LOC")
+            tile.label = SilentTimerManager.getActiveLabel(this).ifBlank { "Silent Timer" }
             tile.state = Tile.STATE_ACTIVE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Tap to stop"
         } else {
@@ -116,8 +122,10 @@ class SilentTileService : TileService() {
     override fun onClick() {
         super.onClick()
 
-        // While a timer is running, tapping the tile stops it and restores sound.
-        if (SilentTimerManager.getRemainingTime(this) > 0L) {
+        // While a timer or automation rule is running, tapping the tile stops it and restores sound.
+        if (SilentTimerManager.getRemainingTime(this) > 0L ||
+            SilentTimerManager.getActiveSource(this).isNotEmpty()
+        ) {
             SilentTimerManager.stop(this)
             updateTileDisplay()
             return

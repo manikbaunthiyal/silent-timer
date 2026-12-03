@@ -5,12 +5,20 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'automation_sheets.dart';
+
 const MethodChannel _silentTimerChannel =
     MethodChannel('com.manik.silenttimer/silent_timer');
 
 const List<int> _defaultDurations = [5, 15, 30, 60, 120];
 
 enum LayoutStyle { clock, minimal }
+
+enum MuteTargetMode { vibrate, silent }
+
+enum RestoreMode { previous, ring }
+
+enum CompletionHaptic { double, single, off }
 
 ThemeMode _parseThemeMode(String? saved) => switch (saved) {
       'light' => ThemeMode.light,
@@ -23,6 +31,22 @@ LayoutStyle _parseLayoutStyle(String? saved) => switch (saved) {
       _ => LayoutStyle.clock,
     };
 
+MuteTargetMode _parseTargetMode(String? saved) => switch (saved) {
+      'silent' => MuteTargetMode.silent,
+      _ => MuteTargetMode.vibrate,
+    };
+
+RestoreMode _parseRestoreMode(String? saved) => switch (saved) {
+      'ring' => RestoreMode.ring,
+      _ => RestoreMode.previous,
+    };
+
+CompletionHaptic _parseCompletionHaptic(String? saved) => switch (saved) {
+      'single' => CompletionHaptic.single,
+      'off' => CompletionHaptic.off,
+      _ => CompletionHaptic.double,
+    };
+
 int _sanitizeExtraPreset(int? raw) {
   if (raw == null ||
       raw < 1 ||
@@ -31,6 +55,16 @@ int _sanitizeExtraPreset(int? raw) {
     return 0;
   }
   return raw;
+}
+
+List<int> _sanitizeRecentDurations(List<dynamic>? raw) {
+  if (raw == null) return const [];
+  return raw
+      .whereType<int>()
+      .where((m) => m >= 1 && m <= 1440 && !_defaultDurations.contains(m))
+      .toSet()
+      .take(3)
+      .toList();
 }
 
 Future<T> _invokePrefsOr<T>(
@@ -65,17 +99,32 @@ Widget _sheetHandle() {
   );
 }
 
-Future<({ThemeMode themeMode, LayoutStyle layoutStyle, int extraPresetMinutes})>
-    _readInitialPrefs() async {
+Future<({
+  ThemeMode themeMode,
+  LayoutStyle layoutStyle,
+  int extraPresetMinutes,
+  MuteTargetMode targetMode,
+  RestoreMode restoreMode,
+  CompletionHaptic completionHaptic,
+  List<int> recentDurations,
+})> _readInitialPrefs() async {
   final results = await Future.wait<Object?>([
     _invokePrefsOr<String>('getThemeMode', 'system'),
     _invokePrefsOr<String>('getLayoutStyle', 'clock'),
     _invokePrefsOr<int>('getExtraPresetMinutes', 0),
+    _invokePrefsOr<String>('getTargetMode', 'vibrate'),
+    _invokePrefsOr<String>('getRestoreMode', 'previous'),
+    _invokePrefsOr<String>('getCompletionHaptic', 'double'),
+    _invokePrefsOr<List<dynamic>>('getRecentDurations', const []),
   ]);
   return (
     themeMode: _parseThemeMode(results[0] as String?),
     layoutStyle: _parseLayoutStyle(results[1] as String?),
     extraPresetMinutes: _sanitizeExtraPreset(results[2] as int?),
+    targetMode: _parseTargetMode(results[3] as String?),
+    restoreMode: _parseRestoreMode(results[4] as String?),
+    completionHaptic: _parseCompletionHaptic(results[5] as String?),
+    recentDurations: _sanitizeRecentDurations(results[6] as List<dynamic>?),
   );
 }
 
@@ -87,6 +136,10 @@ Future<void> main() async {
       initialThemeMode: initialPrefs.themeMode,
       initialLayoutStyle: initialPrefs.layoutStyle,
       initialExtraPresetMinutes: initialPrefs.extraPresetMinutes,
+      initialTargetMode: initialPrefs.targetMode,
+      initialRestoreMode: initialPrefs.restoreMode,
+      initialCompletionHaptic: initialPrefs.completionHaptic,
+      initialRecentDurations: initialPrefs.recentDurations,
     ),
   );
 }
@@ -97,11 +150,19 @@ class SilentTimerApp extends StatefulWidget {
     this.initialThemeMode,
     this.initialLayoutStyle,
     this.initialExtraPresetMinutes,
+    this.initialTargetMode,
+    this.initialRestoreMode,
+    this.initialCompletionHaptic,
+    this.initialRecentDurations,
   });
 
   final ThemeMode? initialThemeMode;
   final LayoutStyle? initialLayoutStyle;
   final int? initialExtraPresetMinutes;
+  final MuteTargetMode? initialTargetMode;
+  final RestoreMode? initialRestoreMode;
+  final CompletionHaptic? initialCompletionHaptic;
+  final List<int>? initialRecentDurations;
 
   @override
   State<SilentTimerApp> createState() => _SilentTimerAppState();
@@ -111,6 +172,10 @@ class _SilentTimerAppState extends State<SilentTimerApp> {
   late ThemeMode _themeMode;
   late LayoutStyle _layoutStyle;
   late int _extraPresetMinutes;
+  late MuteTargetMode _targetMode;
+  late RestoreMode _restoreMode;
+  late CompletionHaptic _completionHaptic;
+  late List<int> _recentDurations;
 
   @override
   void initState() {
@@ -119,9 +184,19 @@ class _SilentTimerAppState extends State<SilentTimerApp> {
     _layoutStyle = widget.initialLayoutStyle ?? LayoutStyle.clock;
     _extraPresetMinutes =
         _sanitizeExtraPreset(widget.initialExtraPresetMinutes);
+    _targetMode = widget.initialTargetMode ?? MuteTargetMode.vibrate;
+    _restoreMode = widget.initialRestoreMode ?? RestoreMode.previous;
+    _completionHaptic =
+        widget.initialCompletionHaptic ?? CompletionHaptic.double;
+    _recentDurations = widget.initialRecentDurations ?? const [];
+
     if (widget.initialThemeMode == null ||
         widget.initialLayoutStyle == null ||
-        widget.initialExtraPresetMinutes == null) {
+        widget.initialExtraPresetMinutes == null ||
+        widget.initialTargetMode == null ||
+        widget.initialRestoreMode == null ||
+        widget.initialCompletionHaptic == null ||
+        widget.initialRecentDurations == null) {
       _loadSavedPrefs();
     }
   }
@@ -135,6 +210,11 @@ class _SilentTimerAppState extends State<SilentTimerApp> {
       _extraPresetMinutes = _sanitizeExtraPreset(
         widget.initialExtraPresetMinutes ?? loaded.extraPresetMinutes,
       );
+      _targetMode = widget.initialTargetMode ?? loaded.targetMode;
+      _restoreMode = widget.initialRestoreMode ?? loaded.restoreMode;
+      _completionHaptic =
+          widget.initialCompletionHaptic ?? loaded.completionHaptic;
+      _recentDurations = widget.initialRecentDurations ?? loaded.recentDurations;
     });
   }
 
@@ -160,6 +240,21 @@ class _SilentTimerAppState extends State<SilentTimerApp> {
     final sanitized = _sanitizeExtraPreset(minutes);
     setState(() => _extraPresetMinutes = sanitized);
     _persistPref('setExtraPresetMinutes', {'minutes': sanitized});
+  }
+
+  void _setTargetMode(MuteTargetMode mode) {
+    setState(() => _targetMode = mode);
+    _persistPref('setTargetMode', {'mode': mode.name});
+  }
+
+  void _setRestoreMode(RestoreMode mode) {
+    setState(() => _restoreMode = mode);
+    _persistPref('setRestoreMode', {'mode': mode.name});
+  }
+
+  void _setCompletionHaptic(CompletionHaptic pattern) {
+    setState(() => _completionHaptic = pattern);
+    _persistPref('setCompletionHaptic', {'pattern': pattern.name});
   }
 
   ThemeData _buildTheme(Brightness brightness) {
@@ -205,6 +300,13 @@ class _SilentTimerAppState extends State<SilentTimerApp> {
         onLayoutStyleChanged: _setLayoutStyle,
         extraPresetMinutes: _extraPresetMinutes,
         onExtraPresetChanged: _setExtraPresetMinutes,
+        targetMode: _targetMode,
+        onTargetModeChanged: _setTargetMode,
+        restoreMode: _restoreMode,
+        onRestoreModeChanged: _setRestoreMode,
+        completionHaptic: _completionHaptic,
+        onCompletionHapticChanged: _setCompletionHaptic,
+        recentDurations: _recentDurations,
       ),
     );
   }
@@ -219,6 +321,13 @@ class SilentTimerHome extends StatefulWidget {
     required this.onLayoutStyleChanged,
     required this.extraPresetMinutes,
     required this.onExtraPresetChanged,
+    required this.targetMode,
+    required this.onTargetModeChanged,
+    required this.restoreMode,
+    required this.onRestoreModeChanged,
+    required this.completionHaptic,
+    required this.onCompletionHapticChanged,
+    required this.recentDurations,
   });
 
   final ThemeMode themeMode;
@@ -227,6 +336,13 @@ class SilentTimerHome extends StatefulWidget {
   final ValueChanged<LayoutStyle> onLayoutStyleChanged;
   final int extraPresetMinutes;
   final ValueChanged<int> onExtraPresetChanged;
+  final MuteTargetMode targetMode;
+  final ValueChanged<MuteTargetMode> onTargetModeChanged;
+  final RestoreMode restoreMode;
+  final ValueChanged<RestoreMode> onRestoreModeChanged;
+  final CompletionHaptic completionHaptic;
+  final ValueChanged<CompletionHaptic> onCompletionHapticChanged;
+  final List<int> recentDurations;
 
   @override
   State<SilentTimerHome> createState() => _SilentTimerHomeState();
@@ -249,11 +365,14 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   bool _appResumed = true;
 
   String status = 'Checking permission...';
+  String activeSource = '';
+  String activeLabel = '';
   int remainingSeconds = 0;
   int remainingMs = 0;
   int totalDurationMs = 0;
   int customMinutes = 10;
   int selectedMinimalMinutes = 15;
+  List<int> recentCustomDurations = const [];
   Timer? countdownTimer;
   int selectedTab = 0;
 
@@ -274,10 +393,17 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   Color get hairlineColor =>
       isDark ? const Color(0xFF38383A) : const Color(0xFFC6C6C8);
 
+  bool get _isMutedActive => remainingSeconds > 0 || activeSource.isNotEmpty;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    recentCustomDurations = widget.recentDurations;
+    if (recentCustomDurations.isNotEmpty) {
+      customMinutes = recentCustomDurations.first;
+      customMinutesController.text = '$customMinutes';
+    }
     _restoreTotalDuration();
     initialize();
   }
@@ -290,6 +416,15 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         selectedMinimalMinutes = widget.extraPresetMinutes;
       } else if (!_defaultDurations.contains(selectedMinimalMinutes)) {
         selectedMinimalMinutes = 15;
+      }
+    }
+    if (widget.recentDurations != oldWidget.recentDurations &&
+        widget.recentDurations.isNotEmpty &&
+        recentCustomDurations.isEmpty) {
+      recentCustomDurations = widget.recentDurations;
+      if (customMinutesController.text == '10' && customMinutes == 10) {
+        customMinutes = recentCustomDurations.first;
+        customMinutesController.text = '$customMinutes';
       }
     }
   }
@@ -324,7 +459,20 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   Future<void> initialize() async {
     await checkPermission();
     await refreshCountdown();
+    await _refreshRecentDurations();
     await handleTileLaunch();
+  }
+
+  Future<void> _refreshRecentDurations() async {
+    try {
+      final raw = await platform.invokeMethod<List<dynamic>>('getRecentDurations');
+      final cleaned = _sanitizeRecentDurations(raw);
+      if (mounted && cleaned.isNotEmpty) {
+        setState(() => recentCustomDurations = cleaned);
+      }
+    } catch (_) {
+      // Optional recent history only.
+    }
   }
 
   Future<void> handleTileLaunch() async {
@@ -493,31 +641,46 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
 
   Future<void> refreshCountdown() async {
     try {
-      final milliseconds =
-          await platform.invokeMethod<int>('getRemainingTime') ?? 0;
+      int milliseconds = 0;
       int knownTotal = totalDurationMs;
-      if (milliseconds > 0 && knownTotal <= 0) {
-        try {
-          knownTotal =
-              await platform.invokeMethod<int>('getTotalDurationMs') ?? 0;
-        } catch (_) {
-          // Optional visual ring scale only.
+      String nextSource = '';
+      String nextLabel = '';
+
+      final activeMap =
+          await _invokePrefsOr<Map<dynamic, dynamic>?>('getActiveState', null);
+      if (activeMap != null) {
+        milliseconds = (activeMap['remainingMs'] as num?)?.toInt() ?? 0;
+        final nativeTotal = (activeMap['totalDurationMs'] as num?)?.toInt() ?? 0;
+        if (nativeTotal > 0) knownTotal = nativeTotal;
+        nextSource = (activeMap['source'] as String?) ?? '';
+        nextLabel = (activeMap['label'] as String?) ?? '';
+      } else {
+        milliseconds = await platform.invokeMethod<int>('getRemainingTime') ?? 0;
+        if (milliseconds > 0 && knownTotal <= 0) {
+          try {
+            knownTotal =
+                await platform.invokeMethod<int>('getTotalDurationMs') ?? 0;
+          } catch (_) {
+            // Optional visual ring scale only.
+          }
         }
       }
+
       if (!mounted) return;
       final seconds = (milliseconds / 1000).ceil();
-      final wasActive = remainingSeconds > 0;
+      final wasActive = remainingSeconds > 0 || activeSource.isNotEmpty;
       setState(() {
         remainingMs = milliseconds;
         remainingSeconds = seconds;
+        activeSource = nextSource;
+        activeLabel = nextLabel;
         if (seconds > 0) {
-          if (knownTotal > totalDurationMs) {
-            totalDurationMs = knownTotal;
-          }
-          if (totalDurationMs < milliseconds) {
-            totalDurationMs = milliseconds;
-          }
+          totalDurationMs = math.max(knownTotal, milliseconds);
           status = 'Restores at ${_formatEndTime(seconds)}';
+        } else if (nextSource.startsWith('geofence:')) {
+          totalDurationMs = 0;
+          final place = nextLabel.isEmpty ? 'location' : nextLabel;
+          status = 'Quiet while at $place';
         } else if (wasActive && hasPermission) {
           totalDurationMs = 0;
           status = 'Sound mode restored';
@@ -587,6 +750,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
 
       await checkPermission();
       await refreshCountdown();
+      await _refreshRecentDurations();
       if (!mounted || !started) return;
 
       ScaffoldMessenger.of(context)
@@ -606,6 +770,35 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     }
   }
 
+  Future<void> extendTimer(int extraMinutes) async {
+    if (busy || remainingSeconds <= 0) return;
+
+    HapticFeedback.mediumImpact();
+    setState(() => busy = true);
+    try {
+      final extended = await platform.invokeMethod<bool>(
+            'extendTimer',
+            {'minutes': extraMinutes},
+          ) ??
+          false;
+      if (!mounted) return;
+      if (extended) {
+        await refreshCountdown();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(content: Text('Extended by +$extraMinutes min')),
+          );
+      }
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      setState(() => status = 'Error: ${e.message ?? 'Unable to extend timer'}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> stopTimer() async {
     if (busy) return;
 
@@ -615,13 +808,19 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
       final stopped = await platform.invokeMethod<bool>('stopTimer') ?? false;
       if (!mounted) return;
 
-      setState(() => totalDurationMs = 0);
+      setState(() {
+        totalDurationMs = 0;
+        activeSource = '';
+        activeLabel = '';
+      });
       await refreshCountdown();
       if (!mounted) return;
 
       setState(() {
         remainingMs = 0;
         remainingSeconds = 0;
+        activeSource = '';
+        activeLabel = '';
         status = stopped
             ? 'Timer stopped; previous sound mode restored'
             : 'Timer stopped, but sound mode could not be restored';
@@ -687,14 +886,25 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _SettingsSheet(
+        channel: platform,
         initialThemeMode: widget.themeMode,
         initialLayoutStyle: widget.layoutStyle,
         initialExtraPreset: widget.extraPresetMinutes,
+        initialTargetMode: widget.targetMode,
+        initialRestoreMode: widget.restoreMode,
+        initialCompletionHaptic: widget.completionHaptic,
         onThemeModeChanged: widget.onThemeModeChanged,
         onLayoutStyleChanged: widget.onLayoutStyleChanged,
         onExtraPresetChanged: widget.onExtraPresetChanged,
+        onTargetModeChanged: widget.onTargetModeChanged,
+        onRestoreModeChanged: widget.onRestoreModeChanged,
+        onCompletionHapticChanged: widget.onCompletionHapticChanged,
       ),
     );
+    if (mounted) {
+      await checkPermission();
+      await refreshCountdown();
+    }
   }
 
   Widget _primaryButton({
@@ -745,11 +955,54 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     return expand ? SizedBox(width: double.infinity, child: button) : button;
   }
 
+  String _formatEndsAt(int minutes) {
+    final end = DateTime.now().add(Duration(minutes: minutes));
+    final hour12 = end.hour % 12 == 0 ? 12 : end.hour % 12;
+    final min = end.minute.toString().padLeft(2, '0');
+    final period = end.hour >= 12 ? 'PM' : 'AM';
+    return '$hour12:$min $period';
+  }
+
+  Widget _extendPill(int minutes) {
+    return Material(
+      color: iosBlue.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          extendTimer(minutes);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Text(
+            '+${minutes}m',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: iosBlue,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader() {
-    final dotColor = hasPermission ? iosGreen : iosOrange;
-    final badgeText = hasPermission
-        ? 'Vibration · DND Off'
-        : 'Sound access required';
+    final isAuto = activeSource.startsWith('schedule:') ||
+        activeSource.startsWith('geofence:');
+    final dotColor = !hasPermission
+        ? iosOrange
+        : (isAuto ? iosBlue : iosGreen);
+    final badgeText = !hasPermission
+        ? 'Sound access required'
+        : activeSource.startsWith('schedule:')
+            ? 'Schedule Active'
+            : activeSource.startsWith('geofence:')
+                ? 'Location Active'
+                : widget.targetMode == MuteTargetMode.silent
+                    ? 'Full Silent Mode'
+                    : 'Vibration · DND Off';
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -839,7 +1092,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      active ? formatTime(remainingSeconds) : 'Ready',
+                      active ? formatTime(remainingSeconds) : (_isMutedActive ? 'Quiet' : 'Ready'),
                       style: TextStyle(
                         fontSize: active
                             ? (remainingSeconds >= 3600 ? 38 : 48)
@@ -871,8 +1124,24 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
           ),
         ),
         if (active) ...[
-          const SizedBox(height: 20),
-          _stopButton('Stop Timer'),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(child: _stopButton('Stop Timer')),
+              const SizedBox(width: 10),
+              _extendPill(5),
+            ],
+          ),
+        ] else if (_isMutedActive) ...[
+          const SizedBox(height: 16),
+          Text(
+            activeLabel.isNotEmpty
+                ? 'Active: $activeLabel'
+                : 'Quiet rule active',
+            style: TextStyle(fontSize: 13, color: iosBlue),
+          ),
+          const SizedBox(height: 12),
+          _stopButton('Stop & Restore Sound'),
         ],
         if (!hasPermission) ...[
           const SizedBox(height: 20),
@@ -1214,7 +1483,11 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                 child: Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: [10, 20, 45, 90, 180].map((minutes) {
+                  children: [
+                    ...recentCustomDurations,
+                    ...[10, 20, 45, 90, 180]
+                        .where((m) => !recentCustomDurations.contains(m)),
+                  ].take(5).map((minutes) {
                     return _buildChoiceChip(
                       label: '$minutes min',
                       selected: customMinutes == minutes,
@@ -1231,6 +1504,15 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
             ],
           ),
         ),
+        if (valid && !_isMutedActive) ...[
+          const SizedBox(height: 8),
+          Center(
+            child: Text(
+              'Restores at ${_formatEndsAt(customMinutes)}',
+              style: TextStyle(fontSize: 12, color: textSecondary),
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         _primaryButton(
           label: valid
@@ -1315,19 +1597,31 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
 
   Widget _buildMinimalHero() {
     final active = remainingSeconds > 0;
+    final isAuto = activeSource.startsWith('schedule:') ||
+        activeSource.startsWith('geofence:');
     final kicker = !hasPermission
         ? 'PERMISSION REQUIRED'
-        : (active ? 'QUIET TIME ACTIVE' : 'VIBRATION ONLY');
+        : activeSource.startsWith('schedule:')
+            ? 'SCHEDULE ACTIVE'
+            : activeSource.startsWith('geofence:')
+                ? 'LOCATION ACTIVE'
+                : active
+                    ? 'QUIET TIME ACTIVE'
+                    : widget.targetMode == MuteTargetMode.silent
+                        ? 'FULL SILENT'
+                        : 'VIBRATION ONLY';
     final kickerColor = !hasPermission
         ? iosOrange
-        : (active ? iosBlue : textSecondary);
+        : ((active || isAuto) ? iosBlue : textSecondary);
     final caption = active
         ? status
-        : (!hasPermission
-            ? 'Allow sound mode access below'
-            : (status == 'Tap a duration'
-                ? 'Select a duration below'
-                : status));
+        : isAuto
+            ? (activeLabel.isNotEmpty ? activeLabel : 'Automation rule active')
+            : (!hasPermission
+                ? 'Allow sound mode access below'
+                : (status == 'Tap a duration'
+                    ? 'Select a duration below · 15m ends ${_formatEndsAt(15)}'
+                    : status));
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1343,7 +1637,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         ),
         const SizedBox(height: 14),
         Text(
-          active ? formatTime(remainingSeconds) : 'Ready',
+          active ? formatTime(remainingSeconds) : (isAuto ? 'Quiet' : 'Ready'),
           style: TextStyle(
             fontSize: active ? (remainingSeconds >= 3600 ? 52 : 68) : 60,
             fontWeight: FontWeight.w200,
@@ -1468,6 +1762,16 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     }
 
     if (active) {
+      return Row(
+        children: [
+          Expanded(child: _stopButton('Stop & Restore Sound', expand: true)),
+          const SizedBox(width: 10),
+          _extendPill(5),
+        ],
+      );
+    }
+
+    if (_isMutedActive) {
       return _stopButton('Stop & Restore Sound', expand: true);
     }
 
@@ -1645,13 +1949,28 @@ class _CupertinoRingPainter extends CustomPainter {
 
 class _SettingsSheet extends StatefulWidget {
   const _SettingsSheet({
+    required this.channel,
     required this.initialThemeMode,
     required this.initialLayoutStyle,
     required this.initialExtraPreset,
+    required this.initialTargetMode,
+    required this.initialRestoreMode,
+    required this.initialCompletionHaptic,
     required this.onThemeModeChanged,
     required this.onLayoutStyleChanged,
     required this.onExtraPresetChanged,
+    required this.onTargetModeChanged,
+    required this.onRestoreModeChanged,
+    required this.onCompletionHapticChanged,
   });
+
+  final MethodChannel channel;
+  final MuteTargetMode initialTargetMode;
+  final RestoreMode initialRestoreMode;
+  final CompletionHaptic initialCompletionHaptic;
+  final ValueChanged<MuteTargetMode> onTargetModeChanged;
+  final ValueChanged<RestoreMode> onRestoreModeChanged;
+  final ValueChanged<CompletionHaptic> onCompletionHapticChanged;
 
   final ThemeMode initialThemeMode;
   final LayoutStyle initialLayoutStyle;
@@ -1668,9 +1987,27 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   late ThemeMode _themeMode;
   late LayoutStyle _layoutStyle;
   late int _extraPreset;
+  late MuteTargetMode _targetMode = widget.initialTargetMode;
+  late RestoreMode _restoreMode = widget.initialRestoreMode;
+  late CompletionHaptic _completionHaptic = widget.initialCompletionHaptic;
+  late Future<List<int>> _countsFuture = _fetchAutomationCounts();
   late final TextEditingController _presetController;
   String? _presetError;
   bool _presetSavedNotice = false;
+
+  Future<List<int>> _fetchAutomationCounts() async {
+    try {
+      final schedules =
+          await widget.channel.invokeMethod<List<dynamic>>('getSchedules') ??
+              const [];
+      final geofences =
+          await widget.channel.invokeMethod<List<dynamic>>('getGeofences') ??
+              const [];
+      return [schedules.length, geofences.length];
+    } catch (_) {
+      return const [0, 0];
+    }
+  }
 
   @override
   void initState() {
@@ -2180,8 +2517,286 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   ),
                 ),
               ),
+              const SizedBox(height: 18),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 8),
+                child: Text(
+                  'SOUND & HAPTICS',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.6,
+                    color: textSecondary,
+                  ),
+                ),
+              ),
+              _settingsCard(
+                context,
+                Column(
+                  children: [
+                    _buildSegmentedSetting<MuteTargetMode>(
+                      context,
+                      'Mute Mode',
+                      const {
+                        MuteTargetMode.vibrate: 'Vibrate',
+                        MuteTargetMode.silent: 'Full Silent',
+                      },
+                      _targetMode,
+                      CupertinoColors.systemBlue.resolveFrom(context),
+                      (v) {
+                        setState(() => _targetMode = v);
+                        widget.onTargetModeChanged(v);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildSegmentedSetting<RestoreMode>(
+                      context,
+                      'Restore To',
+                      const {
+                        RestoreMode.previous: 'Previous',
+                        RestoreMode.ring: 'Always Ring',
+                      },
+                      _restoreMode,
+                      CupertinoColors.systemBlue.resolveFrom(context),
+                      (v) {
+                        setState(() => _restoreMode = v);
+                        widget.onRestoreModeChanged(v);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    _buildSegmentedSetting<CompletionHaptic>(
+                      context,
+                      'End Haptic',
+                      const {
+                        CompletionHaptic.double: 'Double',
+                        CompletionHaptic.single: 'Single',
+                        CompletionHaptic.off: 'Off',
+                      },
+                      _completionHaptic,
+                      CupertinoColors.systemBlue.resolveFrom(context),
+                      (v) {
+                        setState(() => _completionHaptic = v);
+                        widget.onCompletionHapticChanged(v);
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 8),
+                child: Text(
+                  'AUTOMATION',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.6,
+                    color: textSecondary,
+                  ),
+                ),
+              ),
+              FutureBuilder<List<int>>(
+                future: _countsFuture,
+                builder: (context, snapshot) {
+                  final counts = snapshot.data ?? const [0, 0];
+                  return _settingsCard(
+                    context,
+                    Column(
+                      children: [
+                        _buildAutomationTile(
+                          context,
+                          icon: Icons.schedule_rounded,
+                          title: 'Schedules',
+                          subtitle: counts[0] == 1
+                              ? '1 weekly rule'
+                              : '${counts[0]} weekly rules',
+                          accent: CupertinoColors.systemBlue.resolveFrom(context),
+                          subtitleColor: textSecondary,
+                          onTap: () async {
+                            HapticFeedback.lightImpact();
+                            await showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => SchedulesSheet(
+                                channel: widget.channel,
+                                defaultTargetMode: _targetMode.name,
+                                defaultRestoreMode: _restoreMode.name,
+                              ),
+                            );
+                            if (mounted) {
+                              setState(() {
+                                _countsFuture = _fetchAutomationCounts();
+                              });
+                            }
+                          },
+                        ),
+                        Divider(
+                          height: 16,
+                          color: Theme.of(context)
+                              .dividerColor
+                              .withValues(alpha: 0.25),
+                        ),
+                        _buildAutomationTile(
+                          context,
+                          icon: Icons.location_on_outlined,
+                          title: 'Location Places',
+                          subtitle: counts[1] == 1
+                              ? '1 saved place'
+                              : '${counts[1]} saved places',
+                          accent: CupertinoColors.systemBlue.resolveFrom(context),
+                          subtitleColor: textSecondary,
+                          onTap: () async {
+                            HapticFeedback.lightImpact();
+                            await showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => GeofencesSheet(
+                                channel: widget.channel,
+                                defaultTargetMode: _targetMode.name,
+                                defaultRestoreMode: _restoreMode.name,
+                              ),
+                            );
+                            if (mounted) {
+                              setState(() {
+                                _countsFuture = _fetchAutomationCounts();
+                              });
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _settingsCard(BuildContext context, Widget child) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1C1C1E) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _buildSegmentedSetting<T>(
+    BuildContext context,
+    String label,
+    Map<T, String> options,
+    T selected,
+    Color accent,
+    ValueChanged<T> onSelect,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryText = isDark ? Colors.white : Colors.black;
+    final chipBg = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.05);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: primaryText,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: options.entries.map((entry) {
+            final active = entry.key == selected;
+            return Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(
+                  right: entry.key == options.entries.last.key ? 0 : 6,
+                ),
+                child: Material(
+                  color: active ? accent : chipBg,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onSelect(entry.key);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      child: Center(
+                        child: Text(
+                          entry.value,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: active ? Colors.white : primaryText,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAutomationTile(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required Color accent,
+    required Color subtitleColor,
+    required VoidCallback onTap,
+  }) {
+    final primaryText = Theme.of(context).brightness == Brightness.dark
+        ? Colors.white
+        : Colors.black;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: accent),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: primaryText,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: subtitleColor),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: subtitleColor),
+          ],
         ),
       ),
     );

@@ -16,6 +16,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Optional location-based geofence automation -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
     <application
         android:label="Silent Timer"
         android:name="${applicationName}"
@@ -65,21 +70,36 @@
                 android:value="Keeps the silent countdown timer active in the background and restores sound automatically." />
         </service>
 
-        <!-- Timer end / notification stop action -->
+        <!-- Timer end / notification extend & stop / automation / geofence actions -->
         <receiver
             android:name=".RestoreSoundReceiver"
             android:exported="false" />
 
-        <!-- Re-arm active timer or restore sound after reboot / app update -->
+        <!-- Re-arm active timer, schedules, and geofences after reboot / app update / time change -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
+        </receiver>
+
+        <!-- Home screen quick widget -->
+        <receiver
+            android:name=".SilentWidgetProvider"
+            android:exported="true"
+            android:label="Silent Timer">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/silent_widget_info" />
         </receiver>
 
         <meta-data

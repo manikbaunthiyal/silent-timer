@@ -38,7 +38,6 @@ class SilentTimerService : Service() {
                     context.startService(intent)
                 }
             } catch (e: Exception) {
-                // On restricted Android 12+ background launches (e.g. QS Tile), AlarmManager still fires.
                 Log.w(TAG, "Could not start foreground service", e)
             }
         }
@@ -58,9 +57,18 @@ class SilentTimerService : Service() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            val source = SilentTimerManager.getActiveSource(this@SilentTimerService)
             val deadline = SilentTimerManager.getActiveDeadline(this@SilentTimerService)
             val session = SilentTimerManager.getActiveSession(this@SilentTimerService)
-            if (deadline <= 0L || session <= 0L) {
+            if (source.isEmpty() || session <= 0L) {
+                stopForegroundCompat()
+                stopSelf()
+                return
+            }
+            if (source.startsWith("geofence:") && deadline <= 0L) {
+                return
+            }
+            if (deadline <= 0L) {
                 stopForegroundCompat()
                 stopSelf()
                 return
@@ -68,9 +76,15 @@ class SilentTimerService : Service() {
 
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 0L) {
-                SilentTimerManager.completeIfDue(this@SilentTimerService, session)
-                stopForegroundCompat()
-                stopSelf()
+                if (source.startsWith("schedule:")) {
+                    AutomationManager.evaluateSchedulesAndReschedule(this@SilentTimerService)
+                } else {
+                    SilentTimerManager.completeIfDue(this@SilentTimerService, session)
+                }
+                if (SilentTimerManager.getActiveSource(this@SilentTimerService).isEmpty()) {
+                    stopForegroundCompat()
+                    stopSelf()
+                }
                 return
             }
 
@@ -84,32 +98,49 @@ class SilentTimerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureNotificationChannel()
 
+        val source = SilentTimerManager.getActiveSource(this)
+        val label = SilentTimerManager.getActiveLabel(this)
         val storedDeadline = SilentTimerManager.getActiveDeadline(this)
         val storedSession = SilentTimerManager.getActiveSession(this)
         val deadline = intent?.getLongExtra(EXTRA_DEADLINE, storedDeadline) ?: storedDeadline
         val session = intent?.getLongExtra(SilentTimerManager.EXTRA_SESSION, storedSession)
             ?: storedSession
 
-        activeDeadline = if (storedDeadline > 0L) storedDeadline else deadline
+        activeDeadline = if (source.isNotEmpty()) storedDeadline else deadline
         activeSession = if (storedSession > 0L) storedSession else session
 
         // Always enter foreground before inspecting expiration so Android 8-16 never throws.
-        val notification = buildNotification(
-            if (activeDeadline > 0L) activeDeadline else System.currentTimeMillis()
-        )
+        val notification = buildNotification(activeDeadline, source, label)
         startForegroundCompat(notification)
 
-        val remaining = activeDeadline - System.currentTimeMillis()
-        if (activeDeadline <= 0L || activeSession <= 0L) {
+        if (source.isEmpty() || activeSession <= 0L) {
             stopForegroundCompat()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        if (remaining <= 0L) {
-            SilentTimerManager.completeIfDue(this, activeSession)
+        if (source.startsWith("geofence:") && activeDeadline <= 0L) {
+            handler.removeCallbacks(ticker)
+            return START_STICKY
+        }
+
+        if (activeDeadline <= 0L) {
             stopForegroundCompat()
             stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val remaining = activeDeadline - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            if (source.startsWith("schedule:")) {
+                AutomationManager.evaluateSchedulesAndReschedule(this)
+            } else {
+                SilentTimerManager.completeIfDue(this, activeSession)
+            }
+            if (SilentTimerManager.getActiveSource(this).isEmpty()) {
+                stopForegroundCompat()
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
 
@@ -120,7 +151,7 @@ class SilentTimerService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        if (SilentTimerManager.getRemainingTime(this) > 0L) {
+        if (SilentTimerManager.getActiveSource(this).isNotEmpty()) {
             SilentTimerManager.syncStateOnBoot(this)
         }
     }
@@ -147,7 +178,19 @@ class SilentTimerService : Service() {
         }
     }
 
-    private fun buildNotification(deadline: Long): Notification {
+    private fun receiverActionIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, RestoreSoundReceiver::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildNotification(deadline: Long, source: String, label: String): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             7110,
@@ -157,21 +200,19 @@ class SilentTimerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopActionIntent = PendingIntent.getBroadcast(
-            this,
-            7111,
-            Intent(this, RestoreSoundReceiver::class.java).apply {
-                action = SilentTimerManager.ACTION_STOP_TIMER
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val endTimeText = DateFormat.getTimeFormat(this).format(Date(deadline))
         val stopAction = Notification.Action.Builder(
             Icon.createWithResource(this, android.R.drawable.ic_media_pause),
-            "Stop & Restore",
-            stopActionIntent
+            "Stop",
+            receiverActionIntent(SilentTimerManager.ACTION_STOP_TIMER, 7111)
         ).build()
+
+        val modeLabel = if (SilentTimerManager.getTargetMode(this) == "silent") "Silent" else "Vibration"
+        val isGeofence = source.startsWith("geofence:") && deadline <= 0L
+        val title = when {
+            isGeofence -> "Location quiet: ${label.ifBlank { "Active" }}"
+            source.startsWith("schedule:") -> "Schedule: ${label.ifBlank { "Active" }}"
+            else -> "Silent Timer active"
+        }
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
@@ -180,19 +221,44 @@ class SilentTimerService : Service() {
             Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
         }
 
-        return builder
+        builder
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Silent Timer active")
-            .setContentText("Vibration on until $endTimeText")
-            .setWhen(deadline)
-            .setShowWhen(true)
-            .setUsesChronometer(true)
-            .setChronometerCountDown(true)
+            .setContentTitle(title)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
             .addAction(stopAction)
-            .build()
+
+        if (isGeofence) {
+            builder
+                .setContentText("$modeLabel on until you leave")
+                .setShowWhen(false)
+        } else {
+            val safeDeadline = if (deadline > 0L) deadline else System.currentTimeMillis()
+            val endTimeText = DateFormat.getTimeFormat(this).format(Date(safeDeadline))
+            builder
+                .setContentText("$modeLabel on until $endTimeText")
+                .setWhen(safeDeadline)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(this, android.R.drawable.ic_input_add),
+                        "+5m",
+                        receiverActionIntent(SilentTimerManager.ACTION_EXTEND_5, 7114)
+                    ).build()
+                )
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(this, android.R.drawable.ic_input_add),
+                        "+10m",
+                        receiverActionIntent(SilentTimerManager.ACTION_EXTEND_10, 7115)
+                    ).build()
+                )
+        }
+
+        return builder.build()
     }
 
     private fun startForegroundCompat(notification: Notification) {
