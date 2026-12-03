@@ -16,17 +16,6 @@ Forcing DND can block incoming calls, priority notifications, or vibrations you 
 
 <table>
   <tr>
-    <td align="center"><strong>Cupertino Clock (Light)</strong><br><img src="docs/screenshots/clock-light.png" width="210" alt="Cupertino Clock Light" /></td>
-    <td align="center"><strong>Active Timer (OLED Dark)</strong><br><img src="docs/screenshots/clock-dark-active.png" width="210" alt="Active Countdown Dark" /></td>
-    <td align="center"><strong>Minimalist Control</strong><br><img src="docs/screenshots/minimal-dark.png" width="210" alt="Minimalist Control Layout" /></td>
-    <td align="center"><strong>Settings & Extra Preset</strong><br><img src="docs/screenshots/settings.png" width="210" alt="Settings Sheet" /></td>
-  </tr>
-</table>
-
-### New Feature Highlights
-
-<table>
-  <tr>
     <td align="center"><strong>+5m Extend & End-Time</strong><br><img src="docs/screenshots/feature-extend-preview.png" width="260" alt="Active Extend and Restore Time" /></td>
     <td align="center"><strong>Recent Custom & Preview</strong><br><img src="docs/screenshots/feature-custom-recent.png" width="260" alt="Recent Custom Durations and End Time" /></td>
   </tr>
