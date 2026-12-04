@@ -924,6 +924,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _SettingsSheet(
         channel: platform,
@@ -2553,162 +2554,155 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                           ],
                         ),
                       ),
+                      const SizedBox(height: 18),
+                      _sectionLabel('SOUND & HAPTICS'),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          children: [
+                            _buildSegmentedSetting<MuteTargetMode>(
+                              'Mute Mode',
+                              const {
+                                MuteTargetMode.vibrate: 'Vibrate',
+                                MuteTargetMode.silent: 'Full Silent',
+                              },
+                              _targetMode,
+                              sheetBlue,
+                              titleColor,
+                              fieldBg,
+                              (v) {
+                                setState(() => _targetMode = v);
+                                widget.onTargetModeChanged(v);
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            _buildSegmentedSetting<RestoreMode>(
+                              'Restore To',
+                              const {
+                                RestoreMode.previous: 'Previous',
+                                RestoreMode.ring: 'Always Ring',
+                              },
+                              _restoreMode,
+                              sheetBlue,
+                              titleColor,
+                              fieldBg,
+                              (v) {
+                                setState(() => _restoreMode = v);
+                                widget.onRestoreModeChanged(v);
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            _buildSegmentedSetting<CompletionHaptic>(
+                              'End Haptic',
+                              const {
+                                CompletionHaptic.double: 'Double',
+                                CompletionHaptic.single: 'Single',
+                                CompletionHaptic.off: 'Off',
+                              },
+                              _completionHaptic,
+                              sheetBlue,
+                              titleColor,
+                              fieldBg,
+                              (v) {
+                                setState(() => _completionHaptic = v);
+                                widget.onCompletionHapticChanged(v);
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      _sectionLabel('AUTOMATION'),
+                      FutureBuilder<List<int>>(
+                        future: _countsFuture,
+                        builder: (context, snapshot) {
+                          final counts = snapshot.data ?? const [0, 0];
+                          return ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Material(
+                              color: cardBg,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _buildAutomationTile(
+                                    icon: Icons.schedule_rounded,
+                                    title: 'Schedules',
+                                    subtitle: counts[0] == 1
+                                        ? '1 weekly rule'
+                                        : '${counts[0]} weekly rules',
+                                    accent: sheetBlue,
+                                    titleColor: titleColor,
+                                    subtitleColor: textSecondary,
+                                    onTap: () async {
+                                      HapticFeedback.lightImpact();
+                                      await showModalBottomSheet<void>(
+                                        context: context,
+                                        isScrollControlled: true,
+                                        useSafeArea: true,
+                                        backgroundColor: Colors.transparent,
+                                        builder: (_) => SchedulesSheet(
+                                          channel: widget.channel,
+                                          defaultTargetMode: _targetMode.name,
+                                          defaultRestoreMode: _restoreMode.name,
+                                        ),
+                                      );
+                                      if (mounted) {
+                                        setState(() {
+                                          _countsFuture =
+                                              _fetchAutomationCounts();
+                                        });
+                                      }
+                                    },
+                                  ),
+                                  Divider(
+                                    height: 0.5,
+                                    thickness: 0.5,
+                                    indent: 48,
+                                    color: sheetHairline.withValues(alpha: 0.55),
+                                  ),
+                                  _buildAutomationTile(
+                                    icon: Icons.location_on_outlined,
+                                    title: 'Location Places',
+                                    subtitle: counts[1] == 1
+                                        ? '1 saved place'
+                                        : '${counts[1]} saved places',
+                                    accent: sheetBlue,
+                                    titleColor: titleColor,
+                                    subtitleColor: textSecondary,
+                                    onTap: () async {
+                                      HapticFeedback.lightImpact();
+                                      await showModalBottomSheet<void>(
+                                        context: context,
+                                        isScrollControlled: true,
+                                        useSafeArea: true,
+                                        backgroundColor: Colors.transparent,
+                                        builder: (_) => GeofencesSheet(
+                                          channel: widget.channel,
+                                          defaultTargetMode: _targetMode.name,
+                                          defaultRestoreMode: _restoreMode.name,
+                                        ),
+                                      );
+                                      if (mounted) {
+                                        setState(() {
+                                          _countsFuture =
+                                              _fetchAutomationCounts();
+                                        });
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 18),
-              Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 8),
-                child: Text(
-                  'SOUND & HAPTICS',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.6,
-                    color: textSecondary,
-                  ),
-                ),
-              ),
-              _settingsCard(
-                context,
-                Column(
-                  children: [
-                    _buildSegmentedSetting<MuteTargetMode>(
-                      context,
-                      'Mute Mode',
-                      const {
-                        MuteTargetMode.vibrate: 'Vibrate',
-                        MuteTargetMode.silent: 'Full Silent',
-                      },
-                      _targetMode,
-                      CupertinoColors.systemBlue.resolveFrom(context),
-                      (v) {
-                        setState(() => _targetMode = v);
-                        widget.onTargetModeChanged(v);
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    _buildSegmentedSetting<RestoreMode>(
-                      context,
-                      'Restore To',
-                      const {
-                        RestoreMode.previous: 'Previous',
-                        RestoreMode.ring: 'Always Ring',
-                      },
-                      _restoreMode,
-                      CupertinoColors.systemBlue.resolveFrom(context),
-                      (v) {
-                        setState(() => _restoreMode = v);
-                        widget.onRestoreModeChanged(v);
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    _buildSegmentedSetting<CompletionHaptic>(
-                      context,
-                      'End Haptic',
-                      const {
-                        CompletionHaptic.double: 'Double',
-                        CompletionHaptic.single: 'Single',
-                        CompletionHaptic.off: 'Off',
-                      },
-                      _completionHaptic,
-                      CupertinoColors.systemBlue.resolveFrom(context),
-                      (v) {
-                        setState(() => _completionHaptic = v);
-                        widget.onCompletionHapticChanged(v);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 8),
-                child: Text(
-                  'AUTOMATION',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.6,
-                    color: textSecondary,
-                  ),
-                ),
-              ),
-              FutureBuilder<List<int>>(
-                future: _countsFuture,
-                builder: (context, snapshot) {
-                  final counts = snapshot.data ?? const [0, 0];
-                  return _settingsCard(
-                    context,
-                    Column(
-                      children: [
-                        _buildAutomationTile(
-                          context,
-                          icon: Icons.schedule_rounded,
-                          title: 'Schedules',
-                          subtitle: counts[0] == 1
-                              ? '1 weekly rule'
-                              : '${counts[0]} weekly rules',
-                          accent: CupertinoColors.systemBlue.resolveFrom(context),
-                          subtitleColor: textSecondary,
-                          onTap: () async {
-                            HapticFeedback.lightImpact();
-                            await showModalBottomSheet<void>(
-                              context: context,
-                              isScrollControlled: true,
-                              backgroundColor: Colors.transparent,
-                              builder: (_) => SchedulesSheet(
-                                channel: widget.channel,
-                                defaultTargetMode: _targetMode.name,
-                                defaultRestoreMode: _restoreMode.name,
-                              ),
-                            );
-                            if (mounted) {
-                              setState(() {
-                                _countsFuture = _fetchAutomationCounts();
-                              });
-                            }
-                          },
-                        ),
-                        Divider(
-                          height: 16,
-                          color: Theme.of(context)
-                              .dividerColor
-                              .withValues(alpha: 0.25),
-                        ),
-                        _buildAutomationTile(
-                          context,
-                          icon: Icons.location_on_outlined,
-                          title: 'Location Places',
-                          subtitle: counts[1] == 1
-                              ? '1 saved place'
-                              : '${counts[1]} saved places',
-                          accent: CupertinoColors.systemBlue.resolveFrom(context),
-                          subtitleColor: textSecondary,
-                          onTap: () async {
-                            HapticFeedback.lightImpact();
-                            await showModalBottomSheet<void>(
-                              context: context,
-                              isScrollControlled: true,
-                              backgroundColor: Colors.transparent,
-                              builder: (_) => GeofencesSheet(
-                                channel: widget.channel,
-                                defaultTargetMode: _targetMode.name,
-                                defaultRestoreMode: _restoreMode.name,
-                              ),
-                            );
-                            if (mounted) {
-                              setState(() {
-                                _countsFuture = _fetchAutomationCounts();
-                              });
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                  );
-                },
               ),
             ],
           ),
@@ -2717,105 +2711,98 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     );
   }
 
-  Widget _settingsCard(BuildContext context, Widget child) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1C1C1E) : Colors.white,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: child,
-    );
-  }
-
   Widget _buildSegmentedSetting<T>(
-    BuildContext context,
     String label,
     Map<T, String> options,
     T selected,
     Color accent,
+    Color primaryText,
+    Color trackBg,
     ValueChanged<T> onSelect,
   ) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primaryText = isDark ? Colors.white : Colors.black;
-    final chipBg = isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.black.withValues(alpha: 0.05);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
           style: TextStyle(
-            fontSize: 14,
+            fontSize: 13.5,
             fontWeight: FontWeight.w500,
             color: primaryText,
           ),
         ),
         const SizedBox(height: 8),
-        Row(
-          children: options.entries.map((entry) {
-            final active = entry.key == selected;
-            return Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(
-                  right: entry.key == options.entries.last.key ? 0 : 6,
-                ),
-                child: Material(
-                  color: active ? accent : chipBg,
-                  borderRadius: BorderRadius.circular(10),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      onSelect(entry.key);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 9),
-                      child: Center(
-                        child: Text(
-                          entry.value,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: active ? Colors.white : primaryText,
-                          ),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: trackBg,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Row(
+            children: options.entries.map((entry) {
+              final active = entry.key == selected;
+              return Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    onSelect(entry.key);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 140),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? accent.withValues(alpha: 0.14)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                      border: active
+                          ? Border.all(
+                              color: accent.withValues(alpha: 0.55),
+                              width: 0.8,
+                            )
+                          : null,
+                    ),
+                    child: Center(
+                      child: Text(
+                        entry.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight:
+                              active ? FontWeight.w600 : FontWeight.w500,
+                          color: active ? accent : primaryText,
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            );
-          }).toList(),
+              );
+            }).toList(),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildAutomationTile(
-    BuildContext context, {
+  Widget _buildAutomationTile({
     required IconData icon,
     required String title,
     required String subtitle,
     required Color accent,
+    required Color titleColor,
     required Color subtitleColor,
     required VoidCallback onTap,
   }) {
-    final primaryText = Theme.of(context).brightness == Brightness.dark
-        ? Colors.white
-        : Colors.black;
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
           children: [
-            Icon(icon, size: 22, color: accent),
-            const SizedBox(width: 12),
+            Icon(icon, size: 20, color: accent),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2823,11 +2810,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   Text(
                     title,
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: 15.5,
                       fontWeight: FontWeight.w500,
-                      color: primaryText,
+                      color: titleColor,
                     ),
                   ),
+                  const SizedBox(height: 1),
                   Text(
                     subtitle,
                     style: TextStyle(fontSize: 12, color: subtitleColor),
@@ -2835,7 +2823,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                 ],
               ),
             ),
-            Icon(Icons.chevron_right_rounded, color: subtitleColor),
+            Icon(Icons.chevron_right_rounded, size: 20, color: subtitleColor),
           ],
         ),
       ),

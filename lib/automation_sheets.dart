@@ -356,15 +356,18 @@ Widget _twoOptionRow({
 
   return Row(
     children: [
-      Text(
-        label,
-        style: TextStyle(
-          fontSize: 13.5,
-          fontWeight: FontWeight.w500,
-          color: palette.titleColor,
+      SizedBox(
+        width: 86,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+            color: palette.titleColor,
+          ),
         ),
       ),
-      const SizedBox(width: 12),
+      const SizedBox(width: 10),
       Expanded(
         child: Container(
           padding: const EdgeInsets.all(3),
@@ -438,6 +441,7 @@ class _SchedulesSheetState extends State<SchedulesSheet> {
     final created = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _ScheduleEditorSheet(
         defaultTargetMode: widget.defaultTargetMode,
@@ -925,6 +929,7 @@ class _GeofencesSheetState extends State<GeofencesSheet>
     final created = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _GeofenceEditorSheet(
         channel: widget.channel,

@@ -482,6 +482,12 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
 
+    final layoutLeft = tester.getTopLeft(find.text('LAYOUT')).dx;
+    expect(tester.getTopLeft(find.text('APPEARANCE')).dx, layoutLeft);
+    expect(tester.getTopLeft(find.text('EXTRA QUICK PRESET')).dx, layoutLeft);
+    expect(tester.getTopLeft(find.text('SOUND & HAPTICS')).dx, layoutLeft);
+    expect(tester.getTopLeft(find.text('AUTOMATION')).dx, layoutLeft);
+
     await tester.ensureVisible(find.text('Full Silent'));
     await tester.tap(find.text('Full Silent'));
     await tester.pumpAndSettle();
