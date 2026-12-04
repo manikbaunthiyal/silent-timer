@@ -16,11 +16,10 @@ Forcing DND can block incoming calls, priority notifications, or vibrations you 
 
 <table>
   <tr>
-    <td align="center"><strong>+5m Extend & End-Time</strong><br><img src="docs/screenshots/feature-extend-preview.png" width="260" alt="Active Extend and Restore Time" /></td>
-    <td align="center"><strong>Recent Custom & Preview</strong><br><img src="docs/screenshots/feature-custom-recent.png" width="260" alt="Recent Custom Durations and End Time" /></td>
+    <td align="center"><strong>+5m Extend & End-Time</strong><br><img src="docs/screenshots/feature-extend-preview.png" width="220" alt="Active Extend and Restore Time" /></td>
+    <td align="center"><strong>Android 16 Live Update</strong><br><img src="docs/screenshots/feature-live-update.png" width="220" alt="Android 16 Live Update Chip and Notification" /></td>
+    <td align="center"><strong>Recent Custom & Preview</strong><br><img src="docs/screenshots/feature-custom-recent.png" width="220" alt="Recent Custom Durations and End Time" /></td>
   </tr>
-</table>
-<table>
   <tr>
     <td align="center"><strong>Sound, Haptics & Automation</strong><br><img src="docs/screenshots/feature-sound-automation.png" width="220" alt="Sound, Haptics and Automation Settings" /></td>
     <td align="center"><strong>Weekly Schedules</strong><br><img src="docs/screenshots/feature-schedule-editor.png" width="220" alt="Weekly Schedule Editor" /></td>
@@ -33,12 +32,12 @@ Forcing DND can block incoming calls, priority notifications, or vibrations you 
 - **Vibration (`DND Off`) or Full Silent:** Choose **Vibrate** (`RINGER_MODE_VIBRATE`, keeps DND off so calls/priority vibrations get through) or **Full Silent** (`RINGER_MODE_SILENT`, which Android/some OEMs map to priority interruptions/DND until restored) in Settings or per automation rule.
 - **Custom Restore Mode & Smart Ringer Guard:** Restore your **Previous Mode** (`Ring`, `Vibrate`, or `Silent`) or force **Always Ring**. Avoids clobbering manual mid-timer ringer changes and skips redundant `setRingerMode()` calls.
 - **End-Time Preview & Custom Completion Haptics:** Displays exact clock restore time (`Restores at ...`) before and during a timer, plus selectable **Double**, **Single**, or **Off** end-of-timer vibration alerts.
-- **One-Tap Extend (`+5m` / `+10m`) & Recent Durations:** Extend a running countdown directly from the active screen (`+5m`) or ongoing notification (`+5m`, `+10m`), and re-pick recently used custom durations immediately in the Custom tab.
+- **Android 16 Live Updates & One-Tap Extend (`+5m` / `+10m`):** Posts a promoted ongoing `ProgressStyle` notification (`POST_PROMOTED_NOTIFICATIONS`) with a compact status-bar countdown chip (`5m`, `45s`, `Quiet`), progress bar, and **Stop** / **+5m** / **+10m** actions right from the shade, plus recent custom duration chips in the Custom tab.
 - **Weekly Scheduled Silent:** Create recurring weekday rules with start/end times (including overnight windows) chained cleanly via `AlarmManager`.
 - **Offline Location Places (Geofencing):** Search places by name/address (or pick from **Google Maps** / any installed map app via `Share -> Silent Timer`, `geo:` links, clipboard **Paste**, or **Current GPS**), set a `150m–500m` radius, filter by weekdays plus an optional **Active Hours** window (All Day or recurring hours), and mute on arrival / restore on exit with manual quick-timer priority override.
 - **Home Screen Widget & Quick Settings Tile:** Resizable `2×1` native Android home screen widget (`SilentWidgetProvider`) and live Quick Settings tile for instant start, live countdown, and Stop & Restore.
 - **Two Switchable Layouts & Themes:** Choose **Cupertino Clock** or **Minimalist Control** with Light, OLED Dark, or System themes, 5 default presets, 1 configurable extra preset slot, and `1–1440` min custom timers.
-- **Background & Reboot Reliable:** Uses `AlarmManager.setAlarmClock`, foreground service (`SilentTimerService`), brief `PARTIAL_WAKE_LOCK`, and `BootReceiver` recovery across restarts and timezone changes.
+- **Background, Reboot & Android 17 Hardening Reliable:** Uses `AlarmManager.setAlarmClock`, executes background/receiver ringer transitions inside the active `specialUse` foreground service (`SilentTimerService`) for Android 17 background audio hardening, holds a brief `PARTIAL_WAKE_LOCK`, and recovers across restarts and time changes (`BootReceiver`).
 - **Offline & Private:** Release builds declare **no `INTERNET` permission**—nothing leaves your device.
 
 ## Installation (APK)
@@ -58,6 +57,7 @@ Forcing DND can block incoming calls, priority notifications, or vibrations you 
 | `USE_EXACT_ALARM` / `SCHEDULE_EXACT_ALARM` | Fires timer and weekly schedule transitions on time across Android 12–16 even when locked. |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keeps active timer, schedule, and location-rule notifications alive while running in the background. |
 | `POST_NOTIFICATIONS` | Shows the active timer countdown with **Stop**, **+5m**, and **+10m** actions (Android 13+). |
+| `POST_PROMOTED_NOTIFICATIONS` | Enables Android 16+ **Live Updates** promotion (`ProgressStyle` bar and status-bar countdown chip). |
 | `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` / `ACCESS_BACKGROUND_LOCATION` | Optional—only requested when capturing GPS coordinates or enabling offline arrival/exit Location Places (`LocationManager.addProximityAlert`). |
 | `VIBRATE` & `WAKE_LOCK` | Delivers completion haptic alerts (Double/Single) while asleep/locked. |
 | `RECEIVE_BOOT_COMPLETED` | Re-arms or restores timers, weekly schedules, and geofences after reboots or time changes. |

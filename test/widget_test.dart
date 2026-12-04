@@ -57,6 +57,7 @@ void main() {
           return hasPermission;
         case 'canScheduleExactAlarms':
         case 'hasNotificationPermission':
+        case 'canPostPromotedNotifications':
         case 'isIgnoringBatteryOptimizations':
         case 'hasLocationPermission':
         case 'hasBackgroundLocationPermission':

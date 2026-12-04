@@ -358,7 +358,7 @@ object AutomationManager {
     }
 
     @Synchronized
-    fun evaluateSchedulesAndReschedule(context: Context) {
+    fun evaluateSchedulesAndReschedule(context: Context, fromService: Boolean = false) {
         val appContext = context.applicationContext
         val rules = getSchedules(appContext)
         val geofences = getGeofences(appContext)
@@ -374,7 +374,7 @@ object AutomationManager {
             val source = "schedule:${rule.id}"
             // If another schedule ended cleanly or changed, release old schedule first unless same.
             if (activeSource.startsWith("schedule:") && activeSource != source) {
-                SilentTimerManager.releaseAutomationMute(appContext, activeSource)
+                SilentTimerManager.releaseAutomationMute(appContext, activeSource, fromService = fromService)
             }
             if (!SilentTimerManager.isManualTimerActive(appContext)) {
                 SilentTimerManager.applyAutomationMute(
@@ -384,13 +384,14 @@ object AutomationManager {
                     targetMode = rule.targetMode,
                     restoreMode = rule.restoreMode,
                     deadlineMs = endMs,
+                    fromService = fromService,
                 )
             }
         } else {
             if (activeSource.startsWith("schedule:")) {
-                SilentTimerManager.releaseAutomationMute(appContext, activeSource)
+                SilentTimerManager.releaseAutomationMute(appContext, activeSource, fromService = fromService)
             }
-            evaluateGeofenceIfInside(appContext, now)
+            evaluateGeofenceIfInside(appContext, now, fromService = fromService)
         }
 
         val nextTransition = nextAutomationTransitionMs(rules, geofences, now)
@@ -410,10 +411,10 @@ object AutomationManager {
     }
 
     @Synchronized
-    fun evaluateAfterManualEnd(context: Context) {
+    fun evaluateAfterManualEnd(context: Context, fromService: Boolean = false) {
         val appContext = context.applicationContext
         if (SilentTimerManager.isManualTimerActive(appContext)) return
-        evaluateSchedulesAndReschedule(appContext)
+        evaluateSchedulesAndReschedule(appContext, fromService = fromService)
     }
 
     private fun geofenceWindowDeadline(rule: GeofenceRule, now: Long): Long? {
@@ -424,7 +425,11 @@ object AutomationManager {
         return if ((rule.daysMask and bit) != 0) 0L else null
     }
 
-    private fun evaluateGeofenceIfInside(context: Context, now: Long = System.currentTimeMillis()) {
+    private fun evaluateGeofenceIfInside(
+        context: Context,
+        now: Long = System.currentTimeMillis(),
+        fromService: Boolean = false,
+    ) {
         if (SilentTimerManager.isManualTimerActive(context)) return
         val currentSource = SilentTimerManager.getActiveSource(context)
         if (currentSource.startsWith("schedule:")) return
@@ -436,20 +441,20 @@ object AutomationManager {
 
         if (rule == null) {
             if (currentSource.startsWith("geofence:")) {
-                SilentTimerManager.releaseAutomationMute(context, currentSource)
+                SilentTimerManager.releaseAutomationMute(context, currentSource, fromService = fromService)
             }
             return
         }
 
         val source = "geofence:${rule.id}"
         if (currentSource.startsWith("geofence:") && currentSource != source) {
-            SilentTimerManager.releaseAutomationMute(context, currentSource)
+            SilentTimerManager.releaseAutomationMute(context, currentSource, fromService = fromService)
         }
 
         val deadlineMs = geofenceWindowDeadline(rule, now)
         if (deadlineMs == null) {
             if (SilentTimerManager.getActiveSource(context) == source) {
-                SilentTimerManager.releaseAutomationMute(context, source)
+                SilentTimerManager.releaseAutomationMute(context, source, fromService = fromService)
             }
             return
         }
@@ -461,6 +466,7 @@ object AutomationManager {
             targetMode = rule.targetMode,
             restoreMode = rule.restoreMode,
             deadlineMs = deadlineMs,
+            fromService = fromService,
         )
     }
 
@@ -567,7 +573,12 @@ object AutomationManager {
     }
 
     @Synchronized
-    fun handleGeofenceTransition(context: Context, ruleId: String, entering: Boolean) {
+    fun handleGeofenceTransition(
+        context: Context,
+        ruleId: String,
+        entering: Boolean,
+        fromService: Boolean = false,
+    ) {
         val appContext = context.applicationContext
         val p = SilentTimerManager.prefs(appContext)
         val rule = getGeofences(appContext).firstOrNull { it.id == ruleId && it.enabled } ?: return
@@ -576,12 +587,12 @@ object AutomationManager {
         if (entering) {
             p.edit().putString(KEY_INSIDE_GEOFENCE_ID, rule.id).commit()
             SilentTimerManager.clearSuppressedForSource(appContext, source)
-            evaluateGeofenceIfInside(appContext)
+            evaluateGeofenceIfInside(appContext, fromService = fromService)
         } else {
             if (p.getString(KEY_INSIDE_GEOFENCE_ID, "") == rule.id) {
                 p.edit().remove(KEY_INSIDE_GEOFENCE_ID).commit()
             }
-            SilentTimerManager.releaseAutomationMute(appContext, source)
+            SilentTimerManager.releaseAutomationMute(appContext, source, fromService = fromService)
         }
     }
 

@@ -37,6 +37,12 @@ class MainActivity : FlutterActivity() {
                     SilentTimerManager.requestNotificationPermission(this)
                     result.success(true)
                 }
+                "canPostPromotedNotifications" ->
+                    result.success(SilentTimerManager.canPostPromotedNotifications(this))
+                "openPromotedNotificationSettings" -> {
+                    SilentTimerManager.openPromotedNotificationSettings(this)
+                    result.success(true)
+                }
                 "isIgnoringBatteryOptimizations" ->
                     result.success(SilentTimerManager.isIgnoringBatteryOptimizations(this))
                 "openBatteryOptimizationSettings" -> {

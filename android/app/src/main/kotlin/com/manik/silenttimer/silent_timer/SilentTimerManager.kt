@@ -54,6 +54,7 @@ object SilentTimerManager {
     const val ACTION_TIMER_EXPIRED = "com.manik.silenttimer.ACTION_TIMER_EXPIRED"
     const val ACTION_AUTOMATION_ALARM = "com.manik.silenttimer.ACTION_AUTOMATION_ALARM"
     const val ACTION_GEOFENCE_EVENT = "com.manik.silenttimer.ACTION_GEOFENCE_EVENT"
+    const val ACTION_SYNC_BOOT = "com.manik.silenttimer.ACTION_SYNC_BOOT"
 
     private val DEFAULT_PRESETS = setOf(5, 15, 30, 60, 120)
 
@@ -86,7 +87,11 @@ object SilentTimerManager {
     private fun setRingerIfNeeded(audio: AudioManager, mode: Int): Boolean {
         if (audio.ringerMode == mode) return false
         audio.ringerMode = mode
-        return true
+        val applied = audio.ringerMode == mode
+        if (!applied) {
+            Log.w(TAG, "Ringer change ignored by system: wanted=${modeName(mode)}, actual=${modeName(audio.ringerMode)}")
+        }
+        return applied
     }
 
     fun hasPermission(context: Context): Boolean {
@@ -103,6 +108,11 @@ object SilentTimerManager {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
+    }
+
+    fun canPostPromotedNotifications(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA ||
+            notificationManager(context).canPostPromotedNotifications()
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
@@ -163,6 +173,17 @@ object SilentTimerManager {
             safeLaunchSettings(
                 context,
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            )
+        }
+    }
+
+    fun openPromotedNotificationSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            safeLaunchSettings(
+                context,
+                Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
             )
         }
     }
@@ -309,12 +330,12 @@ object SilentTimerManager {
     }
 
     @Synchronized
-    fun start(context: Context, durationMinutes: Int = 5): Boolean {
+    fun start(context: Context, durationMinutes: Int = 5, fromService: Boolean = false): Boolean {
         val appContext = context.applicationContext
         if (durationMinutes !in 1..1440) return false
 
         if (!hasPermission(appContext)) {
-            openPermissionSettings(appContext)
+            if (!fromService) openPermissionSettings(appContext)
             return false
         }
 
@@ -356,20 +377,22 @@ object SilentTimerManager {
         } catch (e: SecurityException) {
             Log.w(TAG, "Unable to set ringer mode", e)
             clearActiveTimer(p, session)
-            openPermissionSettings(appContext)
+            if (!fromService) openPermissionSettings(appContext)
             return false
         }
 
         recordRecentDuration(appContext, durationMinutes)
         Log.i(TAG, "START: saved=${modeName(previousMode)}, applied=${modeName(appliedMode)}, session=$session, min=$durationMinutes")
         scheduleRestore(appContext, deadline, session)
-        SilentTimerService.start(appContext, deadline, session)
+        if (!fromService) {
+            SilentTimerService.start(appContext, deadline, session)
+        }
         notifySurfaces(appContext)
         return true
     }
 
     @Synchronized
-    fun extend(context: Context, extraMinutes: Int): Boolean {
+    fun extend(context: Context, extraMinutes: Int, fromService: Boolean = false): Boolean {
         val appContext = context.applicationContext
         if (extraMinutes !in 1..720) return false
 
@@ -396,28 +419,29 @@ object SilentTimerManager {
 
         Log.i(TAG, "EXTEND: +${extraMinutes}m -> session=$newSession")
         scheduleRestore(appContext, newDeadline, newSession)
-        SilentTimerService.start(appContext, newDeadline, newSession)
+        if (!fromService) {
+            SilentTimerService.start(appContext, newDeadline, newSession)
+        }
         notifySurfaces(appContext)
         return true
     }
 
-    /** Stops the active timer or automation mute, cancels alarms/service, and restores sound idempotently. */
+    /** Stops the active timer or automation mute, restores sound inside active FGS/UI first, then stops service. */
     @Synchronized
-    fun stop(context: Context): Boolean {
+    fun stop(context: Context, fromService: Boolean = false): Boolean {
         val appContext = context.applicationContext
         val p = prefs(appContext)
         val activeSource = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
         val deadline = p.getLong(KEY_DEADLINE, 0L)
         val currentSession = p.getLong(KEY_SESSION, 0L)
         if (deadline <= 0L && activeSource.isEmpty()) {
-            SilentTimerService.stop(appContext)
+            if (!fromService) SilentTimerService.stop(appContext)
             notifySurfaces(appContext)
             return true
         }
 
         val desiredRestore = desiredRestoreRingerMode(p, appContext)
         cancelAlarm(appContext, currentSession)
-        SilentTimerService.stop(appContext)
 
         if (activeSource.startsWith("schedule:") || activeSource.startsWith("geofence:")) {
             p.edit().putString(KEY_SUPPRESSED_SOURCE, activeSource).commit()
@@ -425,26 +449,33 @@ object SilentTimerManager {
 
         clearActiveTimer(p, currentSession)
 
-        if (!hasPermission(appContext)) {
+        val restored = if (!hasPermission(appContext)) {
             Log.w(TAG, "Stop: notification policy access missing; cleared timer state")
-            notifySurfaces(appContext)
-            return false
+            false
+        } else {
+            try {
+                // Execute audio/ringer restore before tearing down the foreground service (Android 17 hardening).
+                val changed = setRingerIfNeeded(audioManager(appContext), desiredRestore)
+                Log.i(TAG, "STOP SUCCESS: target=${modeName(desiredRestore)}, changed=$changed")
+                true
+            } catch (e: Exception) {
+                Log.e(TAG, "Stop failed while restoring sound mode", e)
+                false
+            }
         }
 
-        return try {
-            val changed = setRingerIfNeeded(audioManager(appContext), desiredRestore)
-            notifySurfaces(appContext)
-            Log.i(TAG, "STOP SUCCESS: target=${modeName(desiredRestore)}, changed=$changed")
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "Stop failed while restoring sound mode", e)
-            notifySurfaces(appContext)
-            false
-        }
+        if (!fromService) SilentTimerService.stop(appContext)
+        notifySurfaces(appContext)
+        return restored
     }
 
     @Synchronized
-    fun completeIfDue(context: Context, session: Long, vibrateOnEnd: Boolean = true) {
+    fun completeIfDue(
+        context: Context,
+        session: Long,
+        vibrateOnEnd: Boolean = true,
+        fromService: Boolean = false,
+    ) {
         val appContext = context.applicationContext
         val p = prefs(appContext)
         val activeSession = p.getLong(KEY_SESSION, -1L)
@@ -452,7 +483,7 @@ object SilentTimerManager {
 
         val deadline = p.getLong(KEY_DEADLINE, 0L)
         if (deadline <= 0L) {
-            SilentTimerService.stop(appContext)
+            if (!fromService) SilentTimerService.stop(appContext)
             notifySurfaces(appContext)
             return
         }
@@ -470,7 +501,6 @@ object SilentTimerManager {
 
         clearActiveTimer(p, session)
         cancelAlarm(appContext, session)
-        SilentTimerService.stop(appContext)
 
         if (userModifiedManually) {
             Log.i(TAG, "RESTORE SKIPPED: user manually set ${modeName(audio.ringerMode)}")
@@ -478,6 +508,7 @@ object SilentTimerManager {
             if (vibrateOnEnd) vibrateCompletionAlert(appContext)
             if (hasPermission(appContext)) {
                 try {
+                    // Keep active FGS alive across setRingerMode for Android 17 background audio hardening.
                     val changed = setRingerIfNeeded(audio, desiredRestore)
                     Log.i(TAG, "RESTORE: target=${modeName(desiredRestore)}, changed=$changed")
                 } catch (e: Exception) {
@@ -488,7 +519,10 @@ object SilentTimerManager {
             }
         }
 
-        AutomationManager.evaluateAfterManualEnd(appContext)
+        AutomationManager.evaluateAfterManualEnd(appContext, fromService = fromService)
+        if (!fromService && getActiveSource(appContext).isEmpty()) {
+            SilentTimerService.stop(appContext)
+        }
         notifySurfaces(appContext)
     }
 
@@ -500,6 +534,7 @@ object SilentTimerManager {
         targetMode: String,
         restoreMode: String,
         deadlineMs: Long,
+        fromService: Boolean = false,
     ): Boolean {
         val appContext = context.applicationContext
         if (!hasPermission(appContext)) return false
@@ -543,13 +578,19 @@ object SilentTimerManager {
             return false
         }
 
-        SilentTimerService.start(appContext, deadlineMs, session)
+        if (!fromService) {
+            SilentTimerService.start(appContext, deadlineMs, session)
+        }
         notifySurfaces(appContext)
         return true
     }
 
     @Synchronized
-    fun releaseAutomationMute(context: Context, sourcePrefixOrExact: String) {
+    fun releaseAutomationMute(
+        context: Context,
+        sourcePrefixOrExact: String,
+        fromService: Boolean = false,
+    ) {
         val appContext = context.applicationContext
         val p = prefs(appContext)
         val suppressed = p.getString(KEY_SUPPRESSED_SOURCE, "") ?: ""
@@ -569,14 +610,17 @@ object SilentTimerManager {
 
         clearActiveTimer(p, currentSession)
         cancelAlarm(appContext, currentSession)
-        SilentTimerService.stop(appContext)
 
         if (!userModifiedManually && hasPermission(appContext)) {
             try {
+                // Restore ringer before stopping FGS so Android 17 audio hardening accepts it.
                 setRingerIfNeeded(audio, desiredRestore)
             } catch (e: Exception) {
                 Log.e(TAG, "Automation restore failed", e)
             }
+        }
+        if (!fromService) {
+            SilentTimerService.stop(appContext)
         }
         notifySurfaces(appContext)
     }
@@ -590,7 +634,7 @@ object SilentTimerManager {
     }
 
     @Synchronized
-    fun syncStateOnBoot(context: Context) {
+    fun syncStateOnBoot(context: Context, fromService: Boolean = false) {
         val appContext = context.applicationContext
         val p = prefs(appContext)
         val activeSource = p.getString(KEY_ACTIVE_SOURCE, "") ?: ""
@@ -600,7 +644,7 @@ object SilentTimerManager {
         if (activeSource == "manual" && deadline > 0L && session > 0L) {
             val now = System.currentTimeMillis()
             if (now >= deadline) {
-                completeIfDue(appContext, session, vibrateOnEnd = true)
+                completeIfDue(appContext, session, vibrateOnEnd = true, fromService = fromService)
             } else {
                 val applied = p.getInt(KEY_APPLIED_MODE, ringerIntForTarget(getTargetMode(appContext)))
                 if (hasPermission(appContext)) {
@@ -611,11 +655,14 @@ object SilentTimerManager {
                     }
                 }
                 scheduleRestore(appContext, deadline, session)
-                SilentTimerService.start(appContext, deadline, session)
+                if (!fromService) {
+                    SilentTimerService.start(appContext, deadline, session)
+                }
             }
         }
 
-        AutomationManager.syncAllOnBoot(appContext)
+        AutomationManager.evaluateSchedulesAndReschedule(appContext, fromService = fromService)
+        AutomationManager.syncGeofences(appContext)
         notifySurfaces(appContext)
     }
 
