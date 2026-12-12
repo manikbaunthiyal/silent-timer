@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'liquid_glass.dart';
+
 const List<String> _weekdayShort = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const List<String> _weekdayNames = [
   'Mon',
@@ -125,8 +127,140 @@ ParsedLocation parseLocationInput(String raw, {String? title}) {
   return ParsedLocation(label: label, isShortMapLink: isShort);
 }
 
+/// Frosted input container rendered inside an elevated Liquid Glass card.
+Widget _liquidInputBox({
+  required LiquidPalette palette,
+  required Widget child,
+  EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 12),
+  double borderRadius = 12,
+}) {
+  return LiquidGlassSurface(
+    blurSigma: 0,
+    elevated: true,
+    fillColor: palette.trackBg,
+    borderColor: palette.rimSubtle,
+    borderWidth: 0.8,
+    borderRadius: borderRadius,
+    padding: padding,
+    child: child,
+  );
+}
+
+/// Tactile Liquid Glass button for primary CTAs and frosted secondary actions.
+Widget _liquidActionButton({
+  required LiquidPalette palette,
+  required String label,
+  required VoidCallback? onTap,
+  IconData? icon,
+  bool primary = false,
+  bool loading = false,
+  double borderRadius = 12,
+  EdgeInsetsGeometry padding = const EdgeInsets.symmetric(
+    horizontal: 12,
+    vertical: 10,
+  ),
+  double fontSize = 13.5,
+  double iconSize = 16,
+}) {
+  final enabled = onTap != null && !loading;
+  final fgColor = primary
+      ? Colors.white
+      : (enabled ? palette.blue : palette.textSecondary);
+  final radius = BorderRadius.circular(borderRadius);
+  final decoration = primary
+      ? BoxDecoration(
+          borderRadius: radius,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.lerp(palette.blue, palette.cyan, 0.20)!,
+              palette.blue,
+            ],
+          ),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: palette.isDark ? 0.24 : 0.36),
+            width: 0.9,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: palette.blue.withValues(alpha: palette.isDark ? 0.28 : 0.22),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        )
+      : BoxDecoration(
+          borderRadius: radius,
+          color: enabled
+              ? palette.trackBg
+              : palette.trackBg.withValues(alpha: 0.5),
+          border: Border.all(
+            color: enabled
+                ? palette.rimSubtle
+                : palette.rimSubtle.withValues(alpha: 0.4),
+            width: 0.85,
+          ),
+        );
+
+  return LiquidPressScale(
+    enabled: enabled,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      decoration: decoration,
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: enabled ? onTap : null,
+            child: Padding(
+              padding: padding,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (loading) ...[
+                    SizedBox(
+                      width: iconSize - 1,
+                      height: iconSize - 1,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: fgColor,
+                      ),
+                    ),
+                    SizedBox(width: iconSize <= 15 ? 5 : 6),
+                  ] else if (icon != null) ...[
+                    Icon(icon, size: iconSize, color: fgColor),
+                    SizedBox(width: iconSize <= 15 ? 5 : 6),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: fontSize,
+                        fontWeight: FontWeight.w600,
+                        color: fgColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 Widget _timeWindowRow(
   BuildContext context, {
+  required LiquidPalette palette,
   required int startMinutes,
   required int endMinutes,
   required VoidCallback onPickStart,
@@ -139,16 +273,26 @@ Widget _timeWindowRow(
       Row(
         children: [
           Expanded(
-            child: OutlinedButton(
-              onPressed: onPickStart,
-              child: Text('Start: ${formatMinutesOfDay(context, startMinutes)}'),
+            child: _liquidActionButton(
+              palette: palette,
+              label: 'Start: ${formatMinutesOfDay(context, startMinutes)}',
+              icon: Icons.schedule_rounded,
+              iconSize: 15,
+              fontSize: 13,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              onTap: onPickStart,
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: OutlinedButton(
-              onPressed: onPickEnd,
-              child: Text('End: ${formatMinutesOfDay(context, endMinutes)}'),
+            child: _liquidActionButton(
+              palette: palette,
+              label: 'End: ${formatMinutesOfDay(context, endMinutes)}',
+              icon: Icons.schedule_rounded,
+              iconSize: 15,
+              fontSize: 13,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              onTap: onPickEnd,
             ),
           ),
         ],
@@ -158,9 +302,9 @@ Widget _timeWindowRow(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
             overnightLabel,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11.5,
-              color: _AutomationSheetColors.secondary,
+              color: palette.textSecondary,
             ),
           ),
         ),
@@ -168,109 +312,8 @@ Widget _timeWindowRow(
   );
 }
 
-class _AutomationSheetColors {
-  const _AutomationSheetColors({
-    required this.isDark,
-    required this.sheetBg,
-    required this.cardBg,
-    required this.fieldBg,
-    required this.titleColor,
-    required this.blue,
-    required this.red,
-    required this.hairline,
-  });
-
-  factory _AutomationSheetColors.of(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final dark = colors.brightness == Brightness.dark;
-    return _AutomationSheetColors(
-      isDark: dark,
-      sheetBg: dark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7),
-      cardBg: dark ? const Color(0xFF2C2C2E) : Colors.white,
-      fieldBg: dark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7),
-      titleColor: colors.onSurface,
-      blue: colors.primary,
-      red: colors.error,
-      hairline: dark ? const Color(0xFF38383A) : const Color(0xFFC6C6C8),
-    );
-  }
-
-  final bool isDark;
-  final Color sheetBg;
-  final Color cardBg;
-  final Color fieldBg;
-  final Color titleColor;
-  final Color blue;
-  final Color red;
-  final Color hairline;
-  static const Color secondary = Color(0xFF8E8E93);
-  static const Color orange = Color(0xFFFF9500);
-}
-
-Widget _modalHeader({
-  required BuildContext context,
-  required _AutomationSheetColors palette,
-  required String title,
-  String? actionLabel,
-  VoidCallback? onAction,
-}) {
-  return Padding(
-    padding: const EdgeInsets.fromLTRB(22, 10, 14, 6),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Center(
-          child: Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: _AutomationSheetColors.secondary.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.3,
-                color: palette.titleColor,
-              ),
-            ),
-            const Spacer(),
-            if (actionLabel != null && onAction != null)
-              TextButton(
-                onPressed: onAction,
-                style: TextButton.styleFrom(foregroundColor: palette.blue),
-                child: Text(
-                  actionLabel,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-            TextButton(
-              onPressed: () {
-                HapticFeedback.lightImpact();
-                Navigator.pop(context);
-              },
-              style: TextButton.styleFrom(foregroundColor: palette.blue),
-              child: const Text(
-                'Done',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ),
-      ],
-    ),
-  );
-}
-
 Widget _weekdaySelector({
-  required _AutomationSheetColors palette,
+  required LiquidPalette palette,
   required int mask,
   required ValueChanged<int> onChanged,
 }) {
@@ -278,33 +321,47 @@ Widget _weekdaySelector({
     mainAxisAlignment: MainAxisAlignment.spaceBetween,
     children: List.generate(7, (i) {
       final selected = (mask & (1 << i)) != 0;
-      return GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onChanged(mask ^ (1 << i));
-        },
-        child: Container(
-          width: 36,
-          height: 36,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected
-                ? palette.blue.withValues(alpha: 0.16)
-                : palette.fieldBg,
-            shape: BoxShape.circle,
-            border: Border.all(
+      return LiquidPressScale(
+        scaleDown: 0.92,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onChanged(mask ^ (1 << i));
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
               color: selected
-                  ? palette.blue
-                  : palette.hairline.withValues(alpha: 0.5),
-              width: selected ? 1.1 : 0.6,
+                  ? palette.blue.withValues(alpha: palette.isDark ? 0.24 : 0.16)
+                  : palette.trackBg,
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: selected ? palette.blue : palette.rimSubtle,
+                width: selected ? 1.2 : 0.8,
+              ),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: palette.blue.withValues(alpha: 0.18),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
             ),
-          ),
-          child: Text(
-            _weekdayShort[i],
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: selected ? palette.blue : palette.titleColor,
+            child: AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 180),
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: selected ? palette.blue : palette.textPrimary,
+              ),
+              child: Text(_weekdayShort[i]),
             ),
           ),
         ),
@@ -314,7 +371,7 @@ Widget _weekdaySelector({
 }
 
 Widget _twoOptionRow({
-  required _AutomationSheetColors palette,
+  required LiquidPalette palette,
   required String label,
   required String firstValue,
   required String firstLabel,
@@ -323,37 +380,6 @@ Widget _twoOptionRow({
   required String currentValue,
   required ValueChanged<String> onChanged,
 }) {
-  Widget pill(String value, String text) {
-    final selected = currentValue == value;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onChanged(value);
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? palette.blue.withValues(alpha: 0.14) : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: selected
-                ? Border.all(color: palette.blue.withValues(alpha: 0.55), width: 0.8)
-                : null,
-          ),
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected ? palette.blue : palette.titleColor,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   return Row(
     children: [
       SizedBox(
@@ -363,24 +389,21 @@ Widget _twoOptionRow({
           style: TextStyle(
             fontSize: 13.5,
             fontWeight: FontWeight.w500,
-            color: palette.titleColor,
+            color: palette.textPrimary,
           ),
         ),
       ),
       const SizedBox(width: 10),
       Expanded(
-        child: Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: palette.fieldBg,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              pill(firstValue, firstLabel),
-              pill(secondValue, secondLabel),
-            ],
-          ),
+        child: LiquidSegmentedControl<String>(
+          options: {
+            firstValue: firstLabel,
+            secondValue: secondLabel,
+          },
+          selected: currentValue,
+          onSelect: onChanged,
+          useBlur: false,
+          compact: true,
         ),
       ),
     ],
@@ -438,11 +461,8 @@ class _SchedulesSheetState extends State<SchedulesSheet> {
 
   Future<void> _addSchedule() async {
     HapticFeedback.lightImpact();
-    final created = await showModalBottomSheet<Map<String, dynamic>>(
+    final created = await showLiquidModalSheet<Map<String, dynamic>>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
       builder: (_) => _ScheduleEditorSheet(
         defaultTargetMode: widget.defaultTargetMode,
         defaultRestoreMode: widget.defaultRestoreMode,
@@ -456,136 +476,127 @@ class _SchedulesSheetState extends State<SchedulesSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = _AutomationSheetColors.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: palette.sheetBg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _modalHeader(
-              context: context,
-              palette: palette,
-              title: 'Schedules',
-              actionLabel: '+ Add',
-              onAction: _addSchedule,
-            ),
-            Flexible(
-              child: _loading
-                  ? const Padding(
-                      padding: EdgeInsets.all(32),
-                      child: CircularProgressIndicator(),
-                    )
-                  : _rules.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text(
-                                'No weekly schedules yet.\nTap + Add to silence automatically on set days and hours.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: _AutomationSheetColors.secondary,
-                                  height: 1.4,
-                                ),
+    final palette = LiquidPalette.of(context);
+    return LiquidSheetShell(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          liquidSheetHeader(
+            context: context,
+            title: 'Schedules',
+            actionLabel: '+ Add',
+            onAction: _addSchedule,
+          ),
+          Flexible(
+            child: _loading
+                ? Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: CircularProgressIndicator(color: palette.blue),
+                  )
+                : _rules.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'No weekly schedules yet.\nTap + Add to silence automatically on set days and hours.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: palette.textSecondary,
+                                height: 1.4,
                               ),
-                              const SizedBox(height: 14),
-                              TextButton.icon(
-                                onPressed: _addSchedule,
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: const Text('Add Schedule'),
-                                style: TextButton.styleFrom(
-                                  backgroundColor: palette.blue,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 18,
-                                    vertical: 10,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : ListView.separated(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
-                          itemCount: _rules.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 10),
-                          itemBuilder: (_, index) {
-                            final rule = _rules[index];
-                            final enabled = rule['enabled'] as bool? ?? true;
-                            final start = rule['startMinutes'] as int? ?? 540;
-                            final end = rule['endMinutes'] as int? ?? 1020;
-                            final mask = rule['daysMask'] as int? ?? 127;
-                            final mode = (rule['targetMode'] == 'silent')
-                                ? 'Silent'
-                                : 'Vibrate';
-                            return Container(
+                            ),
+                            const SizedBox(height: 14),
+                            _liquidActionButton(
+                              palette: palette,
+                              label: 'Add Schedule',
+                              icon: Icons.add_rounded,
+                              iconSize: 18,
+                              fontSize: 14,
+                              primary: true,
+                              borderRadius: 14,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
+                                horizontal: 18,
+                                vertical: 11,
                               ),
-                              decoration: BoxDecoration(
-                                color: palette.cardBg,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          (rule['label'] as String?) ?? 'Schedule',
-                                          style: TextStyle(
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: palette.titleColor,
-                                          ),
+                              onTap: _addSchedule,
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
+                        itemCount: _rules.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (_, index) {
+                          final rule = _rules[index];
+                          final enabled = rule['enabled'] as bool? ?? true;
+                          final start = rule['startMinutes'] as int? ?? 540;
+                          final end = rule['endMinutes'] as int? ?? 1020;
+                          final mask = rule['daysMask'] as int? ?? 127;
+                          final mode = (rule['targetMode'] == 'silent')
+                              ? 'Silent'
+                              : 'Vibrate';
+                          return LiquidGlassSurface(
+                            blurSigma: 0,
+                            elevated: true,
+                            borderRadius: 18,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        (rule['label'] as String?) ?? 'Schedule',
+                                        style: TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: palette.textPrimary,
                                         ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${formatMinutesOfDay(context, start)} – ${formatMinutesOfDay(context, end)} · $mode',
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            color: _AutomationSheetColors.secondary,
-                                          ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${formatMinutesOfDay(context, start)} – ${formatMinutesOfDay(context, end)} · $mode',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          color: palette.textSecondary,
                                         ),
-                                        Text(
-                                          formatDaysMask(mask),
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: palette.blue,
-                                            fontWeight: FontWeight.w500,
-                                          ),
+                                      ),
+                                      Text(
+                                        formatDaysMask(mask),
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: palette.blue,
+                                          fontWeight: FontWeight.w500,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                  Switch.adaptive(
-                                    value: enabled,
-                                    onChanged: (val) {
-                                      HapticFeedback.selectionClick();
-                                      final updated = [
-                                        for (int i = 0; i < _rules.length; i++)
-                                          if (i == index)
-                                            {..._rules[i], 'enabled': val}
-                                          else
-                                            _rules[i],
-                                      ];
-                                      _persist(updated);
-                                    },
-                                  ),
-                                  IconButton(
+                                ),
+                                Switch.adaptive(
+                                  value: enabled,
+                                  onChanged: (val) {
+                                    HapticFeedback.selectionClick();
+                                    final updated = [
+                                      for (int i = 0; i < _rules.length; i++)
+                                        if (i == index)
+                                          {..._rules[i], 'enabled': val}
+                                        else
+                                          _rules[i],
+                                    ];
+                                    _persist(updated);
+                                  },
+                                ),
+                                LiquidPressScale(
+                                  child: IconButton(
                                     tooltip: 'Delete schedule',
                                     icon: Icon(
                                       Icons.delete_outline_rounded,
@@ -598,14 +609,14 @@ class _SchedulesSheetState extends State<SchedulesSheet> {
                                       _persist(updated);
                                     },
                                   ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-            ),
-          ],
-        ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
       ),
     );
   }
@@ -692,122 +703,104 @@ class _ScheduleEditorSheetState extends State<_ScheduleEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = _AutomationSheetColors.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Container(
-        decoration: BoxDecoration(
-          color: palette.sheetBg,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _modalHeader(
-                  context: context,
-                  palette: palette,
-                  title: 'New Schedule',
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: palette.cardBg,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: palette.fieldBg,
-                          borderRadius: BorderRadius.circular(10),
+    final palette = LiquidPalette.of(context);
+    return LiquidSheetShell(
+      includeKeyboardInset: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          liquidSheetHeader(
+            context: context,
+            title: 'New Schedule',
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
+              child: LiquidGlassSurface(
+                blurSigma: 0,
+                elevated: true,
+                borderRadius: 18,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _liquidInputBox(
+                      palette: palette,
+                      child: TextField(
+                        controller: _labelController,
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: 'Label (e.g. Work, Class, Sleep)',
+                          hintStyle: TextStyle(color: palette.textSecondary),
                         ),
-                        child: TextField(
-                          controller: _labelController,
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            hintText: 'Label (e.g. Work, Class, Sleep)',
-                          ),
-                          style: TextStyle(color: palette.titleColor),
-                        ),
+                        style: TextStyle(color: palette.textPrimary),
                       ),
-                      const SizedBox(height: 14),
-                      _weekdaySelector(
-                        palette: palette,
-                        mask: _daysMask,
-                        onChanged: (m) => setState(() {
-                          _daysMask = m;
-                          _error = null;
-                        }),
-                      ),
-                      const SizedBox(height: 14),
-                      _timeWindowRow(
-                        context,
-                        startMinutes: _startMinutes,
-                        endMinutes: _endMinutes,
-                        onPickStart: () => _pickTime(isStart: true),
-                        onPickEnd: () => _pickTime(isStart: false),
-                        overnightLabel: 'Overnight schedule (ends the next morning).',
-                      ),
-                      const SizedBox(height: 14),
-                      _twoOptionRow(
-                        palette: palette,
-                        label: 'Mute Mode',
-                        firstValue: 'vibrate',
-                        firstLabel: 'Vibrate',
-                        secondValue: 'silent',
-                        secondLabel: 'Silent',
-                        currentValue: _targetMode,
-                        onChanged: (v) => setState(() => _targetMode = v),
-                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _weekdaySelector(
+                      palette: palette,
+                      mask: _daysMask,
+                      onChanged: (m) => setState(() {
+                        _daysMask = m;
+                        _error = null;
+                      }),
+                    ),
+                    const SizedBox(height: 14),
+                    _timeWindowRow(
+                      context,
+                      palette: palette,
+                      startMinutes: _startMinutes,
+                      endMinutes: _endMinutes,
+                      onPickStart: () => _pickTime(isStart: true),
+                      onPickEnd: () => _pickTime(isStart: false),
+                      overnightLabel: 'Overnight schedule (ends the next morning).',
+                    ),
+                    const SizedBox(height: 14),
+                    _twoOptionRow(
+                      palette: palette,
+                      label: 'Mute Mode',
+                      firstValue: 'vibrate',
+                      firstLabel: 'Vibrate',
+                      secondValue: 'silent',
+                      secondLabel: 'Silent',
+                      currentValue: _targetMode,
+                      onChanged: (v) => setState(() => _targetMode = v),
+                    ),
+                    const SizedBox(height: 10),
+                    _twoOptionRow(
+                      palette: palette,
+                      label: 'Restore To',
+                      firstValue: 'previous',
+                      firstLabel: 'Previous',
+                      secondValue: 'ring',
+                      secondLabel: 'Ring',
+                      currentValue: _restoreMode,
+                      onChanged: (v) => setState(() => _restoreMode = v),
+                    ),
+                    if (_error != null) ...[
                       const SizedBox(height: 10),
-                      _twoOptionRow(
-                        palette: palette,
-                        label: 'Restore To',
-                        firstValue: 'previous',
-                        firstLabel: 'Previous',
-                        secondValue: 'ring',
-                        secondLabel: 'Ring',
-                        currentValue: _restoreMode,
-                        onChanged: (v) => setState(() => _restoreMode = v),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          _error!,
-                          style: TextStyle(fontSize: 12.5, color: palette.red),
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-                      TextButton(
-                        onPressed: _save,
-                        style: TextButton.styleFrom(
-                          backgroundColor: palette.blue,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: const Text(
-                          'Save Schedule',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                        ),
+                      Text(
+                        _error!,
+                        style: TextStyle(fontSize: 12.5, color: palette.red),
                       ),
                     ],
-                  ),
+                    const SizedBox(height: 14),
+                    _liquidActionButton(
+                      palette: palette,
+                      label: 'Save Schedule',
+                      primary: true,
+                      borderRadius: 14,
+                      fontSize: 15,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      onTap: _save,
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -926,11 +919,8 @@ class _GeofencesSheetState extends State<GeofencesSheet>
 
   Future<void> _addPlace({Map<String, dynamic>? initialSharedLocation}) async {
     HapticFeedback.lightImpact();
-    final created = await showModalBottomSheet<Map<String, dynamic>>(
+    final created = await showLiquidModalSheet<Map<String, dynamic>>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
       builder: (_) => _GeofenceEditorSheet(
         channel: widget.channel,
         defaultTargetMode: widget.defaultTargetMode,
@@ -946,191 +936,178 @@ class _GeofencesSheetState extends State<GeofencesSheet>
 
   @override
   Widget build(BuildContext context) {
-    final palette = _AutomationSheetColors.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: palette.sheetBg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _modalHeader(
-              context: context,
-              palette: palette,
-              title: 'Location Places',
-              actionLabel: '+ Add',
-              onAction: _addPlace,
-            ),
-            if (!_hasLocation || !_hasBackgroundLocation)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: _AutomationSheetColors.orange.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.location_on_outlined,
-                        color: _AutomationSheetColors.orange,
-                        size: 20,
+    final palette = LiquidPalette.of(context);
+    return LiquidSheetShell(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          liquidSheetHeader(
+            context: context,
+            title: 'Location Places',
+            actionLabel: '+ Add',
+            onAction: _addPlace,
+          ),
+          if (!_hasLocation || !_hasBackgroundLocation)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: LiquidGlassSurface(
+                blurSigma: 0,
+                elevated: true,
+                tintColor: palette.orange,
+                borderRadius: 16,
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.location_on_outlined,
+                      color: palette.orange,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        !_hasLocation
+                            ? 'Allow Location permission to use GPS places.'
+                            : 'Allow location "All the time" for arrival/exit auto-mute.',
+                        style: TextStyle(fontSize: 12, color: palette.textPrimary),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          !_hasLocation
-                              ? 'Allow Location permission to use GPS places.'
-                              : 'Allow location "All the time" for arrival/exit auto-mute.',
-                          style: TextStyle(fontSize: 12, color: palette.titleColor),
-                        ),
+                    ),
+                    const SizedBox(width: 8),
+                    _liquidActionButton(
+                      palette: palette,
+                      label: 'Allow',
+                      primary: true,
+                      borderRadius: 10,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
                       ),
-                      const SizedBox(width: 8),
-                      TextButton(
-                        onPressed: !_hasLocation
-                            ? _requestLocation
-                            : _requestBackgroundLocation,
-                        style: TextButton.styleFrom(
-                          backgroundColor: palette.blue,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          minimumSize: Size.zero,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                        child: const Text('Allow', style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  ),
+                      onTap: !_hasLocation
+                          ? _requestLocation
+                          : _requestBackgroundLocation,
+                    ),
+                  ],
                 ),
               ),
-            Flexible(
-              child: _loading
-                  ? const Padding(
-                      padding: EdgeInsets.all(32),
-                      child: CircularProgressIndicator(),
-                    )
-                  : _places.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 14, 24, 30),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text(
-                                'No saved places yet.\nSave your office, college, or gym GPS coordinates to mute on arrival and restore on exit.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: _AutomationSheetColors.secondary,
-                                  height: 1.4,
-                                ),
+            ),
+          Flexible(
+            child: _loading
+                ? Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: CircularProgressIndicator(color: palette.blue),
+                  )
+                : _places.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 14, 24, 30),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'No saved places yet.\nSave your office, college, or gym GPS coordinates to mute on arrival and restore on exit.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: palette.textSecondary,
+                                height: 1.4,
                               ),
-                              const SizedBox(height: 14),
-                              TextButton.icon(
-                                onPressed: _addPlace,
-                                icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                                label: const Text('Add Place'),
-                                style: TextButton.styleFrom(
-                                  backgroundColor: palette.blue,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 18,
-                                    vertical: 10,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : ListView.separated(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
-                          itemCount: _places.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 10),
-                          itemBuilder: (_, index) {
-                            final place = _places[index];
-                            final enabled = place['enabled'] as bool? ?? true;
-                            final radius = place['radiusMeters'] as int? ?? 200;
-                            final mask = place['daysMask'] as int? ?? 127;
-                            final startMin = place['startMinutes'] as int? ?? -1;
-                            final endMin = place['endMinutes'] as int? ?? -1;
-                            final hasWindow =
-                                startMin >= 0 && endMin >= 0 && startMin != endMin;
-                            final lat = (place['latitude'] as num?)?.toDouble() ?? 0.0;
-                            final lng = (place['longitude'] as num?)?.toDouble() ?? 0.0;
-                            final mode = place['targetMode'] == 'silent'
-                                ? 'Silent'
-                                : 'Vibrate';
-                            return Container(
+                            ),
+                            const SizedBox(height: 14),
+                            _liquidActionButton(
+                              palette: palette,
+                              label: 'Add Place',
+                              icon: Icons.add_location_alt_outlined,
+                              iconSize: 18,
+                              fontSize: 14,
+                              primary: true,
+                              borderRadius: 14,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
+                                horizontal: 18,
+                                vertical: 11,
                               ),
-                              decoration: BoxDecoration(
-                                color: palette.cardBg,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          (place['name'] as String?) ?? 'Place',
-                                          style: TextStyle(
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: palette.titleColor,
-                                          ),
+                              onTap: _addPlace,
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
+                        itemCount: _places.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (_, index) {
+                          final place = _places[index];
+                          final enabled = place['enabled'] as bool? ?? true;
+                          final radius = place['radiusMeters'] as int? ?? 200;
+                          final mask = place['daysMask'] as int? ?? 127;
+                          final startMin = place['startMinutes'] as int? ?? -1;
+                          final endMin = place['endMinutes'] as int? ?? -1;
+                          final hasWindow =
+                              startMin >= 0 && endMin >= 0 && startMin != endMin;
+                          final lat = (place['latitude'] as num?)?.toDouble() ?? 0.0;
+                          final lng = (place['longitude'] as num?)?.toDouble() ?? 0.0;
+                          final mode = place['targetMode'] == 'silent'
+                              ? 'Silent'
+                              : 'Vibrate';
+                          return LiquidGlassSurface(
+                            blurSigma: 0,
+                            elevated: true,
+                            borderRadius: 18,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        (place['name'] as String?) ?? 'Place',
+                                        style: TextStyle(
+                                          fontSize: 15.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: palette.textPrimary,
                                         ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '${radius}m radius · $mode · ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: _AutomationSheetColors.secondary,
-                                          ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${radius}m radius · $mode · ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: palette.textSecondary,
                                         ),
-                                        Text(
-                                          hasWindow
-                                              ? '${formatDaysMask(mask)} · ${formatMinutesOfDay(context, startMin)}–${formatMinutesOfDay(context, endMin)}'
-                                              : '${formatDaysMask(mask)} · All day',
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: palette.blue,
-                                            fontWeight: FontWeight.w500,
-                                          ),
+                                      ),
+                                      Text(
+                                        hasWindow
+                                            ? '${formatDaysMask(mask)} · ${formatMinutesOfDay(context, startMin)}–${formatMinutesOfDay(context, endMin)}'
+                                            : '${formatDaysMask(mask)} · All day',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: palette.blue,
+                                          fontWeight: FontWeight.w500,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                  Switch.adaptive(
-                                    value: enabled,
-                                    onChanged: (val) {
-                                      HapticFeedback.selectionClick();
-                                      final updated = [
-                                        for (int i = 0; i < _places.length; i++)
-                                          if (i == index)
-                                            {..._places[i], 'enabled': val}
-                                          else
-                                            _places[i],
-                                      ];
-                                      _persist(updated);
-                                    },
-                                  ),
-                                  IconButton(
+                                ),
+                                Switch.adaptive(
+                                  value: enabled,
+                                  onChanged: (val) {
+                                    HapticFeedback.selectionClick();
+                                    final updated = [
+                                      for (int i = 0; i < _places.length; i++)
+                                        if (i == index)
+                                          {..._places[i], 'enabled': val}
+                                        else
+                                          _places[i],
+                                    ];
+                                    _persist(updated);
+                                  },
+                                ),
+                                LiquidPressScale(
+                                  child: IconButton(
                                     tooltip: 'Delete place',
                                     icon: Icon(
                                       Icons.delete_outline_rounded,
@@ -1143,14 +1120,14 @@ class _GeofencesSheetState extends State<GeofencesSheet>
                                       _persist(updated);
                                     },
                                   ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-            ),
-          ],
-        ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
       ),
     );
   }
@@ -1463,58 +1440,49 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = _AutomationSheetColors.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Container(
-        decoration: BoxDecoration(
-          color: palette.sheetBg,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _modalHeader(
-                  context: context,
-                  palette: palette,
-                  title: 'New Location Place',
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: palette.cardBg,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.only(left: 12, right: 4),
-                        decoration: BoxDecoration(
-                          color: palette.fieldBg,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _nameController,
-                                textInputAction: TextInputAction.search,
-                                onSubmitted: (_) => _searchPlace(),
-                                decoration: const InputDecoration(
-                                  border: InputBorder.none,
-                                  hintText: 'Place name or search address',
-                                ),
-                                style: TextStyle(color: palette.titleColor),
+    final palette = LiquidPalette.of(context);
+    return LiquidSheetShell(
+      includeKeyboardInset: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          liquidSheetHeader(
+            context: context,
+            title: 'New Location Place',
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
+              child: LiquidGlassSurface(
+                blurSigma: 0,
+                elevated: true,
+                borderRadius: 18,
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _liquidInputBox(
+                      palette: palette,
+                      padding: const EdgeInsets.only(left: 12, right: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _nameController,
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (_) => _searchPlace(),
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                hintText: 'Place name or search address',
+                                hintStyle: TextStyle(color: palette.textSecondary),
                               ),
+                              style: TextStyle(color: palette.textPrimary),
                             ),
-                            TextButton(
+                          ),
+                          LiquidPressScale(
+                            enabled: !_searching,
+                            child: TextButton(
                               onPressed: _searching ? null : () => _searchPlace(),
                               style: TextButton.styleFrom(
                                 foregroundColor: palette.blue,
@@ -1525,10 +1493,13 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
                                 ),
                               ),
                               child: _searching
-                                  ? const SizedBox(
+                                  ? SizedBox(
                                       width: 14,
                                       height: 14,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: palette.blue,
+                                      ),
                                     )
                                   : const Text(
                                       'Search',
@@ -1538,26 +1509,31 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
                                       ),
                                     ),
                             ),
-                          ],
-                        ),
-                      ),
-                      if (_searchResults.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: palette.fieldBg,
-                            borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (int i = 0; i < _searchResults.length; i++) ...[
-                                if (i > 0)
-                                  Divider(
-                                    height: 0.5,
-                                    color: palette.hairline.withValues(alpha: 0.4),
-                                  ),
-                                InkWell(
+                        ],
+                      ),
+                    ),
+                    if (_searchResults.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      LiquidGlassSurface(
+                        blurSigma: 0,
+                        elevated: true,
+                        fillColor: palette.trackBg,
+                        borderColor: palette.rimSubtle,
+                        borderWidth: 0.8,
+                        borderRadius: 12,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (int i = 0; i < _searchResults.length; i++) ...[
+                              if (i > 0)
+                                Divider(
+                                  height: 0.5,
+                                  color: palette.rimSubtle,
+                                ),
+                              Material(
+                                color: Colors.transparent,
+                                child: InkWell(
                                   onTap: () => _selectSearchResult(_searchResults[i]),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -1581,7 +1557,7 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontSize: 12.5,
-                                              color: palette.titleColor,
+                                              color: palette.textPrimary,
                                             ),
                                           ),
                                         ),
@@ -1589,245 +1565,245 @@ class _GeofenceEditorSheetState extends State<_GeofenceEditorSheet> {
                                     ),
                                   ),
                                 ),
-                              ],
+                              ),
                             ],
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 4,
+                          child: _liquidActionButton(
+                            palette: palette,
+                            label: _locating ? 'GPS...' : 'Current GPS',
+                            icon: Icons.my_location_rounded,
+                            loading: _locating,
+                            iconSize: 15,
+                            fontSize: 12,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 10,
+                            ),
+                            onTap: _locating ? null : _useCurrentGps,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          flex: 3,
+                          child: _liquidActionButton(
+                            palette: palette,
+                            label: 'Maps',
+                            icon: Icons.map_outlined,
+                            iconSize: 15,
+                            fontSize: 12,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
+                            onTap: _openMaps,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          flex: 3,
+                          child: _liquidActionButton(
+                            palette: palette,
+                            label: 'Paste',
+                            icon: Icons.content_paste_rounded,
+                            iconSize: 15,
+                            fontSize: 12,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
+                            onTap: _pasteFromClipboard,
                           ),
                         ),
                       ],
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            flex: 4,
-                            child: OutlinedButton.icon(
-                              onPressed: _locating ? null : _useCurrentGps,
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 10,
-                                ),
-                              ),
-                              icon: _locating
-                                  ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    )
-                                  : const Icon(Icons.my_location_rounded, size: 15),
-                              label: Text(
-                                _locating ? 'GPS...' : 'Current GPS',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
+                    ),
+                    if (_statusNote != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          _statusNote!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: palette.green,
+                            fontWeight: FontWeight.w500,
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            flex: 3,
-                            child: OutlinedButton.icon(
-                              onPressed: _openMaps,
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 10,
-                                ),
-                              ),
-                              icon: const Icon(Icons.map_outlined, size: 15),
-                              label: const Text('Maps', style: TextStyle(fontSize: 12)),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            flex: 3,
-                            child: OutlinedButton.icon(
-                              onPressed: _pasteFromClipboard,
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 10,
-                                ),
-                              ),
-                              icon: const Icon(Icons.content_paste_rounded, size: 15),
-                              label: const Text('Paste', style: TextStyle(fontSize: 12)),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                      if (_statusNote != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            _statusNote!,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF30D158),
-                              fontWeight: FontWeight.w500,
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _liquidInputBox(
+                            palette: palette,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: TextField(
+                              key: const ValueKey('geofence_lat_input'),
+                              controller: _latController,
+                              keyboardType: const TextInputType.numberWithOptions(
+                                signed: true,
+                                decimal: true,
+                              ),
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                hintText: 'Latitude',
+                                hintStyle: TextStyle(color: palette.textSecondary),
+                              ),
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: palette.textPrimary,
+                              ),
                             ),
                           ),
                         ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              decoration: BoxDecoration(
-                                color: palette.fieldBg,
-                                borderRadius: BorderRadius.circular(10),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _liquidInputBox(
+                            palette: palette,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: TextField(
+                              key: const ValueKey('geofence_lng_input'),
+                              controller: _lngController,
+                              keyboardType: const TextInputType.numberWithOptions(
+                                signed: true,
+                                decimal: true,
                               ),
-                              child: TextField(
-                                key: const ValueKey('geofence_lat_input'),
-                                controller: _latController,
-                                keyboardType: const TextInputType.numberWithOptions(
-                                  signed: true,
-                                  decimal: true,
-                                ),
-                                decoration: const InputDecoration(
-                                  border: InputBorder.none,
-                                  hintText: 'Latitude',
-                                ),
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: palette.titleColor,
-                                ),
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                hintText: 'Longitude',
+                                hintStyle: TextStyle(color: palette.textSecondary),
+                              ),
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: palette.textPrimary,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              decoration: BoxDecoration(
-                                color: palette.fieldBg,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: TextField(
-                                key: const ValueKey('geofence_lng_input'),
-                                controller: _lngController,
-                                keyboardType: const TextInputType.numberWithOptions(
-                                  signed: true,
-                                  decimal: true,
-                                ),
-                                decoration: const InputDecoration(
-                                  border: InputBorder.none,
-                                  hintText: 'Longitude',
-                                ),
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  color: palette.titleColor,
-                                ),
-                              ),
-                            ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Text(
+                          'Radius: ${_radius.round()}m',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: palette.textPrimary,
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Text(
-                            'Radius: ${_radius.round()}m',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: palette.titleColor,
+                        ),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              activeTrackColor: palette.blue,
+                              inactiveTrackColor: palette.trackBg,
+                              thumbColor: palette.blue,
+                              overlayColor: palette.blue.withValues(alpha: 0.14),
+                              tickMarkShape: SliderTickMarkShape.noTickMark,
                             ),
-                          ),
-                          Expanded(
                             child: Slider(
                               min: 150,
                               max: 500,
                               divisions: 7,
                               value: _radius,
-                              onChanged: (v) => setState(() => _radius = v),
+                              onChanged: (v) {
+                                if (v.round() != _radius.round()) {
+                                  HapticFeedback.selectionClick();
+                                }
+                                setState(() => _radius = v);
+                              },
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      _weekdaySelector(
-                        palette: palette,
-                        mask: _daysMask,
-                        onChanged: (m) => setState(() {
-                          _daysMask = m;
-                          _error = null;
-                        }),
-                      ),
-                      const SizedBox(height: 12),
-                      _twoOptionRow(
-                        palette: palette,
-                        label: 'Active Hours',
-                        firstValue: 'all',
-                        firstLabel: 'All Day',
-                        secondValue: 'window',
-                        secondLabel: 'Time Window',
-                        currentValue: _useTimeWindow ? 'window' : 'all',
-                        onChanged: (v) => setState(() {
-                          _useTimeWindow = v == 'window';
-                          _error = null;
-                        }),
-                      ),
-                      if (_useTimeWindow) ...[
-                        const SizedBox(height: 10),
-                        _timeWindowRow(
-                          context,
-                          startMinutes: _startMinutes,
-                          endMinutes: _endMinutes,
-                          onPickStart: () => _pickTime(isStart: true),
-                          onPickEnd: () => _pickTime(isStart: false),
-                          overnightLabel: 'Overnight hours (ends next morning).',
                         ),
                       ],
-                      const SizedBox(height: 14),
-                      _twoOptionRow(
-                        palette: palette,
-                        label: 'Mute Mode',
-                        firstValue: 'vibrate',
-                        firstLabel: 'Vibrate',
-                        secondValue: 'silent',
-                        secondLabel: 'Silent',
-                        currentValue: _targetMode,
-                        onChanged: (v) => setState(() => _targetMode = v),
-                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    _weekdaySelector(
+                      palette: palette,
+                      mask: _daysMask,
+                      onChanged: (m) => setState(() {
+                        _daysMask = m;
+                        _error = null;
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                    _twoOptionRow(
+                      palette: palette,
+                      label: 'Active Hours',
+                      firstValue: 'all',
+                      firstLabel: 'All Day',
+                      secondValue: 'window',
+                      secondLabel: 'Time Window',
+                      currentValue: _useTimeWindow ? 'window' : 'all',
+                      onChanged: (v) => setState(() {
+                        _useTimeWindow = v == 'window';
+                        _error = null;
+                      }),
+                    ),
+                    if (_useTimeWindow) ...[
                       const SizedBox(height: 10),
-                      _twoOptionRow(
+                      _timeWindowRow(
+                        context,
                         palette: palette,
-                        label: 'Restore To',
-                        firstValue: 'previous',
-                        firstLabel: 'Previous',
-                        secondValue: 'ring',
-                        secondLabel: 'Ring',
-                        currentValue: _restoreMode,
-                        onChanged: (v) => setState(() => _restoreMode = v),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          _error!,
-                          style: TextStyle(fontSize: 12.5, color: palette.red),
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-                      TextButton(
-                        onPressed: _save,
-                        style: TextButton.styleFrom(
-                          backgroundColor: palette.blue,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: const Text(
-                          'Save Place',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                        ),
+                        startMinutes: _startMinutes,
+                        endMinutes: _endMinutes,
+                        onPickStart: () => _pickTime(isStart: true),
+                        onPickEnd: () => _pickTime(isStart: false),
+                        overnightLabel: 'Overnight hours (ends next morning).',
                       ),
                     ],
-                  ),
+                    const SizedBox(height: 14),
+                    _twoOptionRow(
+                      palette: palette,
+                      label: 'Mute Mode',
+                      firstValue: 'vibrate',
+                      firstLabel: 'Vibrate',
+                      secondValue: 'silent',
+                      secondLabel: 'Silent',
+                      currentValue: _targetMode,
+                      onChanged: (v) => setState(() => _targetMode = v),
+                    ),
+                    const SizedBox(height: 10),
+                    _twoOptionRow(
+                      palette: palette,
+                      label: 'Restore To',
+                      firstValue: 'previous',
+                      firstLabel: 'Previous',
+                      secondValue: 'ring',
+                      secondLabel: 'Ring',
+                      currentValue: _restoreMode,
+                      onChanged: (v) => setState(() => _restoreMode = v),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _error!,
+                        style: TextStyle(fontSize: 12.5, color: palette.red),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    _liquidActionButton(
+                      palette: palette,
+                      label: 'Save Place',
+                      primary: true,
+                      borderRadius: 14,
+                      fontSize: 15,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      onTap: _save,
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

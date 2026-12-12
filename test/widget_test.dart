@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:silent_timer/automation_sheets.dart';
+import 'package:silent_timer/liquid_glass.dart';
 import 'package:silent_timer/main.dart';
 
 void main() {
@@ -601,5 +602,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(geofences.length, 1);
     expect(geofences.first['name'], 'Connaught Place');
+  });
+
+  testWidgets('Renders Liquid Glass surfaces cleanly in Light and OLED Dark',
+      (WidgetTester tester) async {
+    Future<void> verifyGlassForBrightness(Brightness brightness) async {
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      await tester.pumpWidget(const SilentTimerApp());
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LiquidBackdrop), findsOneWidget);
+      expect(find.byType(LiquidGlassSurface), findsWidgets);
+      expect(find.byType(LiquidSegmentedControl<int>), findsOneWidget);
+
+      await tester.tap(find.text('5 min'));
+      await tester.pumpAndSettle();
+      expect(find.text('05:00'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LiquidSheetShell), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Stop Timer'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    await verifyGlassForBrightness(Brightness.dark);
+    await verifyGlassForBrightness(Brightness.light);
   });
 }

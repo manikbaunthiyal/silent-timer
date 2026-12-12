@@ -26,7 +26,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Silent Timer"
-            android:textColor="#FFFFFF"
+            android:textColor="#F5F7FA"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -37,14 +37,14 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Ready · Vibration"
-            android:textColor="#AEAEB2"
+            android:textColor="#B4BED2"
             android:textSize="11sp" />
 
         <Chronometer
             android:id="@+id/widget_chronometer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="#0A84FF"
+            android:textColor="#38BDF8"
             android:textSize="15sp"
             android:textStyle="bold"
             android:visibility="gone" />

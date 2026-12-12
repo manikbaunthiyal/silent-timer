@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'automation_sheets.dart';
+import 'liquid_glass.dart';
 
 const MethodChannel _silentTimerChannel =
     MethodChannel('com.manik.silenttimer/silent_timer');
@@ -84,19 +84,6 @@ String _formatDurationLabel(int minutes) {
   if (minutes == 60) return '1 hour';
   if (minutes % 60 == 0) return '${minutes ~/ 60} hours';
   return '$minutes min';
-}
-
-Widget _sheetHandle() {
-  return Center(
-    child: Container(
-      width: 36,
-      height: 4,
-      decoration: BoxDecoration(
-        color: const Color(0xFF8E8E93).withValues(alpha: 0.4),
-        borderRadius: BorderRadius.circular(2),
-      ),
-    ),
-  );
 }
 
 Future<({
@@ -259,28 +246,42 @@ class _SilentTimerAppState extends State<SilentTimerApp> {
 
   ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+    final primary = isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF);
+    final error = isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
+    final onSurface = isDark ? Colors.white : const Color(0xFF141B29);
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       scaffoldBackgroundColor:
-          isDark ? Colors.black : const Color(0xFFF2F2F7),
+          isDark ? Colors.black : const Color(0xFFF2F5FA),
       colorScheme: ColorScheme(
         brightness: brightness,
-        primary: isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF),
+        primary: primary,
         onPrimary: Colors.white,
-        secondary: isDark ? const Color(0xFF0A84FF) : const Color(0xFF007AFF),
+        secondary: primary,
         onSecondary: Colors.white,
-        error: isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30),
+        error: error,
         onError: Colors.white,
-        surface: isDark ? const Color(0xFF1C1C1E) : Colors.white,
-        onSurface: isDark ? Colors.white : const Color(0xFF1C1C1E),
+        surface: isDark ? const Color(0xFF161B26) : Colors.white,
+        onSurface: onSurface,
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor:
-            isDark ? const Color(0xFF2C2C2E) : const Color(0xFF1C1C1E),
-        contentTextStyle: const TextStyle(color: Colors.white),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        elevation: isDark ? 0 : 4,
+        backgroundColor: isDark ? const Color(0xFF1A202E) : const Color(0xFFFDFEFF),
+        contentTextStyle: TextStyle(
+          color: onSurface,
+          fontWeight: FontWeight.w500,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.18)
+                : const Color(0xFF9EB0CC).withValues(alpha: 0.45),
+            width: 0.85,
+          ),
+        ),
       ),
     );
   }
@@ -377,22 +378,15 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   Timer? countdownTimer;
   int selectedTab = 0;
 
-  ColorScheme get _colors => Theme.of(context).colorScheme;
-  bool get isDark => _colors.brightness == Brightness.dark;
-  Color get iosBlue => _colors.primary;
-  Color get iosRed => _colors.error;
-  Color get iosGreen => const Color(0xFF30D158);
-  Color get iosOrange =>
-      isDark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500);
-  Color get surfaceColor => _colors.surface;
-  Color get segmentTrackColor =>
-      isDark ? const Color(0xFF1C1C1E) : const Color(0xFFE5E5EA);
-  Color get segmentThumbColor =>
-      isDark ? const Color(0xFF2C2C2E) : Colors.white;
-  Color get textPrimary => _colors.onSurface;
-  Color get textSecondary => const Color(0xFF8E8E93);
-  Color get hairlineColor =>
-      isDark ? const Color(0xFF38383A) : const Color(0xFFC6C6C8);
+  LiquidPalette get _palette => LiquidPalette.of(context);
+  bool get isDark => _palette.isDark;
+  Color get iosBlue => _palette.blue;
+  Color get iosCyan => _palette.cyan;
+  Color get iosRed => _palette.red;
+  Color get iosGreen => _palette.green;
+  Color get iosOrange => _palette.orange;
+  Color get textPrimary => _palette.textPrimary;
+  Color get textSecondary => _palette.textSecondary;
 
   bool get _isMutedActive => remainingSeconds > 0 || activeSource.isNotEmpty;
 
@@ -488,23 +482,28 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
       await platform.invokeMethod<bool>('clearLaunchAction');
       if (!mounted) return;
 
-      final selectedMinutes = await showModalBottomSheet<int>(
+      final selectedMinutes = await showLiquidModalSheet<int>(
         context: context,
-        backgroundColor:
-            isDark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
         builder: (sheetContext) {
+          final p = LiquidPalette.of(sheetContext);
           const options = <int>[5, 15, 30, 60, 120, 480];
-          return SafeArea(
+          return LiquidSheetShell(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _sheetHandle(),
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4.5,
+                      decoration: BoxDecoration(
+                        color: p.textSecondary.withValues(alpha: 0.42),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -513,16 +512,18 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
-                        letterSpacing: -0.3,
-                        color: textPrimary,
+                        letterSpacing: -0.35,
+                        color: p.textPrimary,
                       ),
                     ),
                   ),
                   const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
+                  LiquidGlassSurface(
+                    borderRadius: 18,
+                    blurSigma: 0,
+                    elevated: true,
                     child: Material(
-                      color: surfaceColor,
+                      type: MaterialType.transparency,
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -532,7 +533,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                                 height: 0.5,
                                 thickness: 0.5,
                                 indent: 16,
-                                color: hairlineColor.withValues(alpha: 0.55),
+                                color: p.rimSubtle,
                               ),
                             InkWell(
                               onTap: () {
@@ -551,14 +552,14 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                                       style: TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.w500,
-                                        color: textPrimary,
+                                        color: p.textPrimary,
                                       ),
                                     ),
                                     const Spacer(),
                                     Icon(
                                       Icons.chevron_right_rounded,
                                       size: 20,
-                                      color: textSecondary,
+                                      color: p.textSecondary,
                                     ),
                                   ],
                                 ),
@@ -603,10 +604,8 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
       if (!mounted) return;
 
       final payload = Map<String, dynamic>.from(raw);
-      await showModalBottomSheet<void>(
+      await showLiquidModalSheet<void>(
         context: context,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
         builder: (_) => GeofencesSheet(
           channel: platform,
           defaultTargetMode: widget.targetMode.name,
@@ -921,11 +920,8 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   }
 
   Future<void> showSettings() async {
-    await showModalBottomSheet<void>(
+    await showLiquidModalSheet<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
       builder: (_) => _SettingsSheet(
         channel: platform,
         initialThemeMode: widget.themeMode,
@@ -951,22 +947,46 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   Widget _primaryButton({
     required String label,
     required VoidCallback? onPressed,
-    double radius = 14,
+    double radius = 16,
   }) {
-    return SizedBox(
-      width: double.infinity,
-      child: CupertinoButton(
-        color: iosBlue,
-        disabledColor: iosBlue.withValues(alpha: 0.35),
-        borderRadius: BorderRadius.circular(radius),
-        padding: EdgeInsets.symmetric(vertical: radius >= 24 ? 15 : 14),
-        onPressed: onPressed,
-        child: Text(
-          label,
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: radius >= 24 ? 15.5 : 15,
-            fontWeight: FontWeight.w600,
+    final enabled = onPressed != null;
+    return LiquidPressScale(
+      enabled: enabled,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.45,
+        child: LiquidGlassSurface(
+          borderRadius: radius,
+          blurSigma: 14,
+          fillColor: iosBlue.withValues(alpha: isDark ? 0.85 : 0.92),
+          tintColor: iosCyan,
+          borderColor: Colors.white.withValues(alpha: isDark ? 0.28 : 0.55),
+          borderWidth: 1.0,
+          child: SizedBox(
+            width: double.infinity,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(radius),
+                onTap: onPressed,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    vertical: radius >= 24 ? 15 : 14,
+                    horizontal: 16,
+                  ),
+                  child: Center(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: radius >= 24 ? 15.5 : 15,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -974,22 +994,42 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   }
 
   Widget _stopButton(String label, {bool expand = false}) {
-    final button = TextButton(
-      onPressed: busy ? null : stopTimer,
-      style: TextButton.styleFrom(
-        backgroundColor: iosRed.withValues(alpha: 0.14),
-        foregroundColor: iosRed,
-        padding: EdgeInsets.symmetric(
-          horizontal: 28,
-          vertical: expand ? 15 : 12,
-        ),
-        shape: const StadiumBorder(),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: expand ? 15.5 : 15,
-          fontWeight: FontWeight.w600,
+    final enabled = !busy;
+    final button = LiquidPressScale(
+      enabled: enabled,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.5,
+        child: LiquidGlassSurface(
+          borderRadius: 28,
+          blurSigma: 14,
+          fillColor: iosRed.withValues(alpha: isDark ? 0.20 : 0.12),
+          tintColor: iosRed,
+          borderColor: iosRed.withValues(alpha: isDark ? 0.48 : 0.36),
+          borderWidth: 0.9,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(28),
+              onTap: enabled ? stopTimer : null,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: expand ? 15 : 13,
+                ),
+                child: Center(
+                  widthFactor: expand ? null : 1.0,
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: expand ? 15.5 : 15,
+                      fontWeight: FontWeight.w600,
+                      color: iosRed,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1005,23 +1045,35 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   }
 
   Widget _extendPill(int minutes) {
-    return Material(
-      color: iosBlue.withValues(alpha: 0.14),
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          extendTimer(minutes);
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Text(
-            '+${minutes}m',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: iosBlue,
+    return LiquidPressScale(
+      enabled: !busy,
+      child: LiquidGlassSurface(
+        borderRadius: 28,
+        blurSigma: 14,
+        fillColor: iosBlue.withValues(alpha: isDark ? 0.18 : 0.12),
+        tintColor: iosBlue,
+        borderColor: iosBlue.withValues(alpha: isDark ? 0.45 : 0.34),
+        borderWidth: 0.9,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(28),
+            onTap: busy
+                ? null
+                : () {
+                    HapticFeedback.selectionClick();
+                    extendTimer(minutes);
+                  },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+              child: Text(
+                '+${minutes}m',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: iosBlue,
+                ),
+              ),
             ),
           ),
         ),
@@ -1061,50 +1113,83 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                   color: textPrimary,
                 ),
               ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: dotColor,
-                      shape: BoxShape.circle,
-                    ),
+              const SizedBox(height: 6),
+              LiquidGlassSurface(
+                borderRadius: 20,
+                blurSigma: 12,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                tintColor: !hasPermission
+                    ? iosOrange
+                    : (isAuto ? iosCyan : null),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOut,
+                  switchOutCurve: Curves.easeIn,
+                  child: Row(
+                    key: ValueKey('$badgeText-$isAuto-$hasPermission'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: dotColor.withValues(alpha: 0.55),
+                              blurRadius: 6,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        badgeText,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    badgeText,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: textSecondary,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           ),
         ),
-        Material(
-          color: surfaceColor,
-          shape: CircleBorder(
-            side: BorderSide(
-              color: hairlineColor.withValues(alpha: 0.45),
-              width: 0.5,
+        LiquidPressScale(
+          scaleDown: 0.92,
+          child: LiquidGlassSurface(
+            borderRadius: 22,
+            blurSigma: 14,
+            elevated: true,
+            borderColor: _palette.rimHighlight.withValues(
+              alpha: isDark ? 0.24 : 0.80,
             ),
-          ),
-          child: IconButton(
-            tooltip: 'Settings',
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              showSettings();
-            },
-            icon: Icon(
-              Icons.settings_outlined,
-              size: 20,
-              color: textPrimary,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Material(
+                type: MaterialType.transparency,
+                child: IconButton(
+                  tooltip: 'Settings',
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    showSettings();
+                  },
+                  icon: Icon(
+                    Icons.settings_outlined,
+                    size: 20,
+                    color: textPrimary,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1120,29 +1205,60 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         SizedBox(
           width: 224,
           height: 224,
-          child: CustomPaint(
-            painter: _CupertinoRingPainter(
-              progress: _ringProgress,
-              trackColor: textPrimary.withValues(alpha: isDark ? 0.12 : 0.08),
-              arcColor: iosBlue,
-            ),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0.0, end: _ringProgress),
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+            builder: (context, animatedProgress, child) {
+              return CustomPaint(
+                painter: _CupertinoRingPainter(
+                  progress: animatedProgress,
+                  isDark: isDark,
+                  trackColor: _palette.trackBg,
+                  rimColor: _palette.rimHighlight,
+                  startColor: const Color(0xFF0A84FF),
+                  endColor: const Color(0xFF38BDF8),
+                ),
+                child: child,
+              );
+            },
             child: Center(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 26),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      active ? formatTime(remainingSeconds) : (_isMutedActive ? 'Quiet' : 'Ready'),
-                      style: TextStyle(
-                        fontSize: active
-                            ? (remainingSeconds >= 3600 ? 38 : 48)
-                            : 40,
-                        fontWeight: FontWeight.w300,
-                        letterSpacing: -1.0,
-                        height: 1.05,
-                        color: textPrimary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: ScaleTransition(
+                          scale: Tween<double>(begin: 0.94, end: 1.0)
+                              .animate(animation),
+                          child: child,
+                        ),
+                      ),
+                      child: Text(
+                        active
+                            ? formatTime(remainingSeconds)
+                            : (_isMutedActive ? 'Quiet' : 'Ready'),
+                        key: ValueKey(
+                          active
+                              ? 'time'
+                              : (_isMutedActive ? 'quiet' : 'ready'),
+                        ),
+                        style: TextStyle(
+                          fontSize: active
+                              ? (remainingSeconds >= 3600 ? 38 : 48)
+                              : 40,
+                          fontWeight: FontWeight.w300,
+                          letterSpacing: -1.0,
+                          height: 1.05,
+                          color: textPrimary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -1234,93 +1350,42 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         spacing: 8,
         runSpacing: 8,
         children: helpers.map((item) {
-          return InkWell(
-            borderRadius: BorderRadius.circular(20),
-            onTap: item.onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(
-                color: surfaceColor,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: hairlineColor.withValues(alpha: 0.45),
-                  width: 0.5,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(item.icon, size: 14, color: iosBlue),
-                  const SizedBox(width: 6),
-                  Text(
-                    item.label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: textPrimary,
+          return LiquidPressScale(
+            child: LiquidGlassSurface(
+              borderRadius: 20,
+              blurSigma: 12,
+              elevated: true,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: item.onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(item.icon, size: 14, color: iosBlue),
+                        const SizedBox(width: 6),
+                        Text(
+                          item.label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: textPrimary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           );
         }).toList(),
-      ),
-    );
-  }
-
-  Widget _buildSegmentedControl() {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: segmentTrackColor,
-        borderRadius: BorderRadius.circular(11),
-      ),
-      child: Row(
-        children: [
-          _segmentButton(label: 'Quick', index: 0),
-          _segmentButton(label: 'Custom', index: 1),
-        ],
-      ),
-    );
-  }
-
-  Widget _segmentButton({required String label, required int index}) {
-    final selected = selectedTab == index;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          if (selected) return;
-          HapticFeedback.selectionClick();
-          setState(() => selectedTab = index);
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: selected ? segmentThumbColor : Colors.transparent,
-            borderRadius: BorderRadius.circular(8.5),
-            boxShadow: selected && !isDark
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.06),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected ? textPrimary : textSecondary,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -1331,58 +1396,58 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     required bool disabled,
     bool isCustomPreset = false,
   }) {
-    return Material(
-      color: surfaceColor,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isCustomPreset
-                  ? iosBlue.withValues(alpha: 0.55)
-                  : hairlineColor.withValues(alpha: 0.45),
-              width: isCustomPreset ? 0.9 : 0.5,
-            ),
-          ),
-          child: Stack(
-            children: [
-              Center(
-                child: Opacity(
-                  opacity: disabled ? 0.42 : 1,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: isCustomPreset ? iosBlue : textPrimary,
+    return LiquidPressScale(
+      enabled: !disabled && onTap != null,
+      child: LiquidGlassSurface(
+        borderRadius: 16,
+        blurSigma: 14,
+        elevated: true,
+        tintColor: isCustomPreset ? iosBlue : null,
+        borderColor: isCustomPreset
+            ? iosBlue.withValues(alpha: isDark ? 0.58 : 0.45)
+            : _palette.rimHighlight.withValues(alpha: isDark ? 0.16 : 0.72),
+        borderWidth: isCustomPreset ? 1.0 : 0.85,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: onTap,
+            child: Stack(
+              children: [
+                Center(
+                  child: Opacity(
+                    opacity: disabled ? 0.42 : 1,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: isCustomPreset ? iosBlue : textPrimary,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              if (isCustomPreset)
-                Positioned(
-                  top: 7,
-                  right: 7,
-                  child: Container(
-                    width: 5,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: iosBlue.withValues(alpha: disabled ? 0.42 : 0.9),
-                      shape: BoxShape.circle,
+                if (isCustomPreset)
+                  Positioned(
+                    top: 7,
+                    right: 7,
+                    child: Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: iosBlue.withValues(alpha: disabled ? 0.42 : 0.9),
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1415,31 +1480,32 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
             disabled: disabled,
           )
         else
-          Material(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(14),
+          LiquidPressScale(
             child: Semantics(
               label: 'Custom duration',
               button: true,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => selectedTab = 1);
-                },
-                child: Container(
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: hairlineColor.withValues(alpha: 0.45),
-                      width: 0.5,
+              child: LiquidGlassSurface(
+                borderRadius: 16,
+                blurSigma: 14,
+                elevated: true,
+                borderColor: _palette.rimHighlight.withValues(
+                  alpha: isDark ? 0.16 : 0.72,
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => selectedTab = 1);
+                    },
+                    child: Center(
+                      child: Icon(
+                        Icons.more_horiz_rounded,
+                        size: 22,
+                        color: textSecondary,
+                      ),
                     ),
-                  ),
-                  child: Icon(
-                    Icons.more_horiz_rounded,
-                    size: 22,
-                    color: textSecondary,
                   ),
                 ),
               ),
@@ -1456,14 +1522,12 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: hairlineColor.withValues(alpha: 0.45),
-              width: 0.5,
-            ),
+        LiquidGlassSurface(
+          borderRadius: 18,
+          blurSigma: 16,
+          elevated: true,
+          borderColor: _palette.rimHighlight.withValues(
+            alpha: isDark ? 0.18 : 0.78,
           ),
           child: Column(
             children: [
@@ -1517,7 +1581,7 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                 height: 0.5,
                 thickness: 0.5,
                 indent: 16,
-                color: hairlineColor.withValues(alpha: 0.55),
+                color: _palette.rimSubtle,
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -1619,13 +1683,24 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildSegmentedControl(),
+            LiquidSegmentedControl<int>(
+              options: const {0: 'Quick', 1: 'Custom'},
+              selected: selectedTab,
+              onSelect: (index) => setState(() => selectedTab = index),
+            ),
             const SizedBox(height: 14),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 160),
-              child: KeyedSubtree(
-                key: ValueKey(selectedTab),
-                child: selectedTab == 0 ? _buildQuickTab() : _buildCustomTab(),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: KeyedSubtree(
+                  key: ValueKey(selectedTab),
+                  child: selectedTab == 0 ? _buildQuickTab() : _buildCustomTab(),
+                ),
               ),
             ),
             const SizedBox(height: 22),
@@ -1653,7 +1728,9 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
                         : 'VIBRATION ONLY';
     final kickerColor = !hasPermission
         ? iosOrange
-        : ((active || isAuto) ? iosBlue : textSecondary);
+        : ((active || isAuto)
+            ? (isDark ? iosCyan : iosBlue)
+            : textSecondary);
     final caption = active
         ? status
         : isAuto
@@ -1667,48 +1744,92 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          kicker,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 1.4,
-            color: kickerColor,
+        LiquidGlassSurface(
+          borderRadius: 20,
+          blurSigma: 12,
+          tintColor: (active || isAuto || !hasPermission) ? kickerColor : null,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: Text(
+            kicker,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.4,
+              color: kickerColor,
+            ),
           ),
         ),
-        const SizedBox(height: 14),
-        Text(
-          active ? formatTime(remainingSeconds) : (isAuto ? 'Quiet' : 'Ready'),
-          style: TextStyle(
-            fontSize: active ? (remainingSeconds >= 3600 ? 52 : 68) : 60,
-            fontWeight: FontWeight.w200,
-            letterSpacing: -2.0,
-            height: 1.0,
-            color: textPrimary,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        const SizedBox(height: 16),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(animation),
+              child: child,
+            ),
+          ),
+          child: Text(
+            active ? formatTime(remainingSeconds) : (isAuto ? 'Quiet' : 'Ready'),
+            key: ValueKey(
+              active ? 'min-time' : (isAuto ? 'min-quiet' : 'min-ready'),
+            ),
+            style: TextStyle(
+              fontSize: active ? (remainingSeconds >= 3600 ? 52 : 68) : 60,
+              fontWeight: FontWeight.w200,
+              letterSpacing: -2.0,
+              height: 1.0,
+              color: textPrimary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
         if (active) ...[
-          const SizedBox(height: 20),
-          SizedBox(
-            width: 220,
-            height: 4,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(2),
-              child: Container(
-                color: textPrimary.withValues(alpha: isDark ? 0.14 : 0.08),
+          const SizedBox(height: 22),
+          TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0.0, end: _ringProgress),
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) {
+              final clamped = value.clamp(0.0, 1.0);
+              return Container(
+                width: 232,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: _palette.trackBg,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: _palette.rimSubtle,
+                    width: 0.6,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
                 alignment: Alignment.centerLeft,
                 child: FractionallySizedBox(
-                  widthFactor: _ringProgress,
-                  child: Container(
+                  widthFactor: clamped,
+                  heightFactor: 1.0,
+                  child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: iosBlue,
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(999),
+                      gradient: LinearGradient(
+                        colors: [iosBlue, iosCyan],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: iosCyan.withValues(
+                            alpha: isDark ? 0.55 : 0.40,
+                          ),
+                          blurRadius: 10,
+                          spreadRadius: 0.5,
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ],
         const SizedBox(height: 14),
@@ -1737,55 +1858,61 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
     bool compact = false,
   }) {
     final radius = compact ? 18.0 : 22.0;
-    return Material(
-      color: selected
-          ? iosBlue.withValues(alpha: 0.14)
-          : (compact ? Colors.transparent : surfaceColor),
-      borderRadius: BorderRadius.circular(radius),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(radius),
-        onTap: onTap,
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 12 : 14,
-            vertical: compact ? 6 : 9,
-          ),
-          decoration: BoxDecoration(
+    return LiquidPressScale(
+      enabled: onTap != null,
+      child: LiquidGlassSurface(
+        borderRadius: radius,
+        blurSigma: compact ? 0 : 12,
+        elevated: !compact && !selected,
+        fillColor: selected
+            ? iosBlue.withValues(alpha: isDark ? 0.22 : 0.14)
+            : (compact
+                ? _palette.trackBg.withValues(alpha: isDark ? 0.60 : 0.50)
+                : null),
+        tintColor: selected ? iosBlue : null,
+        borderColor: selected
+            ? iosBlue.withValues(alpha: isDark ? 0.78 : 0.68)
+            : (isExtra
+                ? iosBlue.withValues(alpha: 0.48)
+                : _palette.rimSubtle),
+        borderWidth: selected ? (compact ? 0.9 : 1.1) : 0.7,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
             borderRadius: BorderRadius.circular(radius),
-            border: Border.all(
-              color: selected
-                  ? iosBlue
-                  : (isExtra
-                      ? iosBlue.withValues(alpha: 0.45)
-                      : hairlineColor.withValues(alpha: compact ? 0.55 : 0.5)),
-              width: selected ? (compact ? 0.8 : 1.1) : 0.7,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (isExtra) ...[
-                Container(
-                  width: 5,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: iosBlue,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: compact ? 13 : 13.5,
-                  fontWeight: selected && !compact
-                      ? FontWeight.w600
-                      : FontWeight.w500,
-                  color: selected ? iosBlue : textPrimary,
-                ),
+            onTap: onTap,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 12 : 14,
+                vertical: compact ? 6 : 9,
               ),
-            ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isExtra) ...[
+                    Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: iosBlue,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: compact ? 13 : 13.5,
+                      fontWeight: selected && !compact
+                          ? FontWeight.w600
+                          : FontWeight.w500,
+                      color: selected ? iosBlue : textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -1816,81 +1943,99 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
       return _stopButton('Stop & Restore Sound', expand: true);
     }
 
-    if (selectedTab == 1) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () {
-                HapticFeedback.selectionClick();
-                setState(() => selectedTab = 0);
-              },
-              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 13),
-              label: const Text(
-                'Quick presets',
-                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-              ),
-              style: TextButton.styleFrom(
-                foregroundColor: iosBlue,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _buildCustomTab(),
-        ],
-      );
-    }
-
     final extra = widget.extraPresetMinutes;
     final presets = <int>[..._defaultDurations, if (extra > 0) extra];
     final effectiveMinutes =
         presets.contains(selectedMinimalMinutes) ? selectedMinimalMinutes : 15;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            ...presets.map(
-              (minutes) => _buildChoiceChip(
-                label: _shortDurationLabel(minutes),
-                selected: effectiveMinutes == minutes,
-                isExtra: minutes == extra,
-                onTap: busy
-                    ? null
-                    : () {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: selectedTab == 1
+            ? Column(
+                key: const ValueKey('min-custom'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () {
                         HapticFeedback.selectionClick();
-                        setState(() => selectedMinimalMinutes = minutes);
+                        setState(() => selectedTab = 0);
                       },
+                      icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 13),
+                      label: const Text(
+                        'Quick presets',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: iosBlue,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _buildCustomTab(),
+                ],
+              )
+            : Column(
+                key: const ValueKey('min-quick'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ...presets.map(
+                        (minutes) => _buildChoiceChip(
+                          label: _shortDurationLabel(minutes),
+                          selected: effectiveMinutes == minutes,
+                          isExtra: minutes == extra,
+                          onTap: busy
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  setState(
+                                    () => selectedMinimalMinutes = minutes,
+                                  );
+                                },
+                        ),
+                      ),
+                      _buildChoiceChip(
+                        label: 'Custom',
+                        selected: false,
+                        onTap: busy
+                            ? null
+                            : () {
+                                HapticFeedback.selectionClick();
+                                setState(() => selectedTab = 1);
+                              },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  _primaryButton(
+                    label: 'Start ${_formatDurationLabel(effectiveMinutes)}',
+                    onPressed: busy ? null : () => startTimer(effectiveMinutes),
+                    radius: 28,
+                  ),
+                ],
               ),
-            ),
-            _buildChoiceChip(
-              label: 'Custom',
-              selected: false,
-              onTap: busy
-                  ? null
-                  : () {
-                      HapticFeedback.selectionClick();
-                      setState(() => selectedTab = 1);
-                    },
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        _primaryButton(
-          label: 'Start ${_formatDurationLabel(effectiveMinutes)}',
-          onPressed: busy ? null : () => startTimer(effectiveMinutes),
-          radius: 28,
-        ),
-      ],
+      ),
     );
   }
 
@@ -1919,21 +2064,28 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight - 34,
+      body: LiquidBackdrop(
+        active: _isMutedActive,
+        silentMode: widget.targetMode == MuteTargetMode.silent,
+        automationActive: activeSource.startsWith('schedule:') ||
+            activeSource.startsWith('geofence:'),
+        permissionMissing: !hasPermission,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight - 34,
+                  ),
+                  child: widget.layoutStyle == LayoutStyle.minimal
+                      ? _buildMinimalLayout()
+                      : _buildClockLayout(),
                 ),
-                child: widget.layoutStyle == LayoutStyle.minimal
-                    ? _buildMinimalLayout()
-                    : _buildClockLayout(),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1943,39 +2095,146 @@ class _SilentTimerHomeState extends State<SilentTimerHome>
 class _CupertinoRingPainter extends CustomPainter {
   const _CupertinoRingPainter({
     required this.progress,
+    required this.isDark,
     required this.trackColor,
-    required this.arcColor,
+    required this.rimColor,
+    required this.startColor,
+    required this.endColor,
   });
 
   final double progress;
+  final bool isDark;
   final Color trackColor;
-  final Color arcColor;
+  final Color rimColor;
+  final Color startColor;
+  final Color endColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = (math.min(size.width, size.height) / 2) - 4;
+    final radius = (math.min(size.width, size.height) / 2) - 12;
+    const strokeWidth = 9.0;
+    final ringRect = Rect.fromCircle(center: center, radius: radius);
+
+    // Subtle frosted inner lens disc for Liquid Glass depth.
+    final lensPaint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          Colors.white.withValues(alpha: isDark ? 0.045 : 0.42),
+          Colors.white.withValues(alpha: isDark ? 0.015 : 0.14),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.72, 1.0],
+      ).createShader(Rect.fromCircle(center: center, radius: radius - 5));
+    canvas.drawCircle(center, radius - 5, lensPaint);
+
+    // Recessed frosted track groove + subtle inner shadow.
+    final grooveShadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: isDark ? 0.42 : 0.08)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth + 1.5
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5);
+    canvas.drawCircle(center, radius, grooveShadowPaint);
 
     final trackPaint = Paint()
       ..color = trackColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
+      ..strokeWidth = strokeWidth;
     canvas.drawCircle(center, radius, trackPaint);
 
-    if (progress > 0) {
-      final arcPaint = Paint()
-        ..color = arcColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.5
-        ..strokeCap = StrokeCap.round;
+    // Subtle specular rim glint around outer glass edge.
+    final outerRimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..shader = SweepGradient(
+        colors: [
+          rimColor.withValues(alpha: isDark ? 0.30 : 0.85),
+          rimColor.withValues(alpha: isDark ? 0.06 : 0.20),
+          rimColor.withValues(alpha: isDark ? 0.18 : 0.48),
+          rimColor.withValues(alpha: isDark ? 0.30 : 0.85),
+        ],
+        stops: const [0.0, 0.38, 0.72, 1.0],
+        transform: const GradientRotation(-3 * math.pi / 4),
+      ).createShader(
+        Rect.fromCircle(center: center, radius: radius + strokeWidth / 2),
+      );
+    canvas.drawCircle(center, radius + strokeWidth / 2 - 0.5, outerRimPaint);
 
-      final sweep = 2 * math.pi * progress;
+    final clamped = progress.clamp(0.0, 1.0);
+    if (clamped > 0.001) {
+      final sweep = 2 * math.pi * clamped;
+      const startAngle = -math.pi / 2;
+
+      // Soft outer glow behind the active arc.
+      final outerGlowPaint = Paint()
+        ..color = endColor.withValues(alpha: isDark ? 0.32 : 0.24)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth + 7.0
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9.0);
+      canvas.drawArc(ringRect, startAngle, sweep, false, outerGlowPaint);
+
+      // Start cap circle in startColor for a seamless 12 o'clock origin.
+      final startPoint = Offset(
+        center.dx + radius * math.cos(startAngle),
+        center.dy + radius * math.sin(startAngle),
+      );
+      canvas.drawCircle(
+        startPoint,
+        strokeWidth / 2,
+        Paint()..color = startColor,
+      );
+
+      // Liquid SweepGradient arc (#0A84FF -> #38BDF8).
+      final arcPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.butt
+        ..shader = SweepGradient(
+          startAngle: 0.0,
+          endAngle: math.max(sweep, 0.02),
+          tileMode: TileMode.clamp,
+          colors: [startColor, endColor],
+          transform: const GradientRotation(startAngle),
+        ).createShader(ringRect);
+      canvas.drawArc(ringRect, startAngle, sweep, false, arcPaint);
+
+      // Subtle specular highlight along the active liquid arc.
+      final glintPaint = Paint()
+        ..color = Colors.white.withValues(alpha: isDark ? 0.34 : 0.48)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeCap = StrokeCap.round;
       canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        -math.pi / 2,
+        Rect.fromCircle(center: center, radius: radius - 1.5),
+        startAngle,
         sweep,
         false,
-        arcPaint,
+        glintPaint,
+      );
+
+      // Glowing tip bead at the leading edge.
+      final tipAngle = startAngle + sweep;
+      final tipCenter = Offset(
+        center.dx + radius * math.cos(tipAngle),
+        center.dy + radius * math.sin(tipAngle),
+      );
+      canvas.drawCircle(
+        tipCenter,
+        9.0,
+        Paint()
+          ..color = endColor.withValues(alpha: isDark ? 0.52 : 0.38)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6.5),
+      );
+      canvas.drawCircle(
+        tipCenter,
+        strokeWidth / 2 + 0.6,
+        Paint()..color = endColor,
+      );
+      canvas.drawCircle(
+        tipCenter,
+        2.2,
+        Paint()..color = Colors.white.withValues(alpha: 0.92),
       );
     }
   }
@@ -1983,8 +2242,11 @@ class _CupertinoRingPainter extends CustomPainter {
   @override
   bool shouldRepaint(_CupertinoRingPainter oldDelegate) {
     return oldDelegate.progress != progress ||
+        oldDelegate.isDark != isDark ||
         oldDelegate.trackColor != trackColor ||
-        oldDelegate.arcColor != arcColor;
+        oldDelegate.rimColor != rimColor ||
+        oldDelegate.startColor != startColor ||
+        oldDelegate.endColor != endColor;
   }
 }
 
@@ -2114,16 +2376,16 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     _applyExtraPreset(0);
   }
 
-  Widget _sectionLabel(String label) {
+  Widget _sectionLabel(String label, Color color) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
       child: Text(
         label,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 11.5,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.8,
-          color: Color(0xFF8E8E93),
+          color: color,
         ),
       ),
     );
@@ -2136,38 +2398,34 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     required VoidCallback onPressed,
     double horizontal = 14,
   }) {
-    return TextButton(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        backgroundColor: bg,
-        foregroundColor: fg,
-        padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 10),
-        minimumSize: Size.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+    return LiquidPressScale(
+      child: TextButton(
+        onPressed: onPressed,
+        style: TextButton.styleFrom(
+          backgroundColor: bg,
+          foregroundColor: fg,
+          padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 10),
+          minimumSize: Size.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final sheetDark = colors.brightness == Brightness.dark;
-    final sheetBg =
-        sheetDark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7);
-    final cardBg = sheetDark ? const Color(0xFF2C2C2E) : Colors.white;
-    final titleColor = colors.onSurface;
-    final sheetBlue = colors.primary;
-    final sheetRed = colors.error;
-    const sheetGreen = Color(0xFF30D158);
-    const textSecondary = Color(0xFF8E8E93);
-    final sheetHairline =
-        sheetDark ? const Color(0xFF38383A) : const Color(0xFFC6C6C8);
-    final fieldBg =
-        sheetDark ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7);
+    final p = LiquidPalette.of(context);
+    final titleColor = p.textPrimary;
+    final sheetBlue = p.blue;
+    final sheetRed = p.red;
+    final sheetGreen = p.green;
+    final textSecondary = p.textSecondary;
 
     final layoutOptions = [
       (
@@ -2202,511 +2460,460 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       ),
     ];
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Container(
-        decoration: BoxDecoration(
-          color: sheetBg,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 10, 14, 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _sheetHandle(),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Text(
-                          'Settings',
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.3,
-                            color: titleColor,
-                          ),
-                        ),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () {
-                            HapticFeedback.lightImpact();
-                            Navigator.pop(context);
-                          },
-                          style: TextButton.styleFrom(
-                            foregroundColor: sheetBlue,
-                            minimumSize: Size.zero,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: const Text(
-                            'Done',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 22),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _sectionLabel('LAYOUT'),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Material(
-                          color: cardBg,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (int i = 0; i < layoutOptions.length; i++) ...[
-                                if (i > 0)
-                                  Divider(
-                                    height: 0.5,
-                                    thickness: 0.5,
-                                    indent: 48,
-                                    color: sheetHairline.withValues(alpha: 0.55),
-                                  ),
-                                InkWell(
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    final chosen = layoutOptions[i].style;
-                                    widget.onLayoutStyleChanged(chosen);
-                                    setState(() => _layoutStyle = chosen);
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 12,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          layoutOptions[i].icon,
-                                          size: 20,
-                                          color: _layoutStyle ==
-                                                  layoutOptions[i].style
-                                              ? sheetBlue
-                                              : textSecondary,
-                                        ),
-                                        const SizedBox(width: 14),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                layoutOptions[i].title,
-                                                style: TextStyle(
-                                                  fontSize: 15.5,
-                                                  fontWeight: FontWeight.w500,
-                                                  color: titleColor,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 1),
-                                              Text(
-                                                layoutOptions[i].subtitle,
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                  color: textSecondary,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (_layoutStyle ==
-                                            layoutOptions[i].style)
-                                          Icon(
-                                            Icons.check_rounded,
-                                            size: 20,
-                                            color: sheetBlue,
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      _sectionLabel('APPEARANCE'),
-                      Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: themeOptions.map((item) {
-                            final selected = _themeMode == item.mode;
-                            return Expanded(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  widget.onThemeModeChanged(item.mode);
-                                  setState(() => _themeMode = item.mode);
-                                },
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 140),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                    horizontal: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? sheetBlue.withValues(alpha: 0.14)
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: selected
-                                        ? Border.all(
-                                            color: sheetBlue.withValues(
-                                              alpha: 0.55,
-                                            ),
-                                            width: 0.8,
-                                          )
-                                        : null,
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        item.icon,
-                                        size: 16,
-                                        color: selected
-                                            ? sheetBlue
-                                            : textSecondary,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        child: Text(
-                                          item.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: selected
-                                                ? FontWeight.w600
-                                                : FontWeight.w500,
-                                            color: selected
-                                                ? sheetBlue
-                                                : titleColor,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Row(
+    return LiquidSheetShell(
+      includeKeyboardInset: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          liquidSheetHeader(
+            context: context,
+            title: 'Settings',
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionLabel('LAYOUT', textSecondary),
+                  LiquidGlassSurface(
+                    borderRadius: 18,
+                    blurSigma: 0,
+                    elevated: true,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          _sectionLabel('EXTRA QUICK PRESET'),
-                          const Spacer(),
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(6, 0, 6, 8),
-                            child: Text(
-                              '1 custom slot',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                color: textSecondary,
+                          for (int i = 0; i < layoutOptions.length; i++) ...[
+                            if (i > 0)
+                              Divider(
+                                height: 0.5,
+                                thickness: 0.5,
+                                indent: 48,
+                                color: p.rimSubtle,
                               ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
+                            InkWell(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                final chosen = layoutOptions[i].style;
+                                widget.onLayoutStyleChanged(chosen);
+                                setState(() => _layoutStyle = chosen);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      layoutOptions[i].icon,
+                                      size: 20,
+                                      color: _layoutStyle ==
+                                              layoutOptions[i].style
+                                          ? sheetBlue
+                                          : textSecondary,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: fieldBg,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: TextField(
-                                      key: const ValueKey('extra_preset_input'),
-                                      controller: _presetController,
-                                      keyboardType: TextInputType.number,
-                                      textInputAction: TextInputAction.done,
-                                      inputFormatters: [
-                                        FilteringTextInputFormatter.digitsOnly,
-                                      ],
-                                      onSubmitted: (_) => _saveExtraPreset(),
-                                      onChanged: (_) {
-                                        if (_presetError != null ||
-                                            _presetSavedNotice) {
-                                          setState(() {
-                                            _presetError = null;
-                                            _presetSavedNotice = false;
-                                          });
-                                        }
-                                      },
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
-                                        color: titleColor,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            layoutOptions[i].title,
+                                            style: TextStyle(
+                                              fontSize: 15.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: titleColor,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            layoutOptions[i].subtitle,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: textSecondary,
+                                            ),
+                                          ),
                                         ],
                                       ),
-                                      decoration: const InputDecoration(
-                                        border: InputBorder.none,
-                                        hintText: 'e.g. 25',
-                                        hintStyle: TextStyle(
-                                          color: textSecondary,
-                                          fontWeight: FontWeight.w400,
-                                        ),
-                                        suffixText: 'min',
-                                        suffixStyle: TextStyle(
-                                          color: textSecondary,
-                                          fontSize: 13.5,
-                                        ),
-                                        isDense: true,
-                                        contentPadding:
-                                            EdgeInsets.symmetric(vertical: 10),
-                                      ),
                                     ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                _sheetActionButton(
-                                  'Save',
-                                  bg: sheetBlue,
-                                  fg: Colors.white,
-                                  onPressed: _saveExtraPreset,
-                                ),
-                                if (_extraPreset > 0) ...[
-                                  const SizedBox(width: 6),
-                                  _sheetActionButton(
-                                    'Clear',
-                                    bg: sheetRed.withValues(alpha: 0.14),
-                                    fg: sheetRed,
-                                    horizontal: 12,
-                                    onPressed: _clearExtraPreset,
-                                  ),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            if (_presetError != null)
-                              Text(
-                                _presetError!,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: sheetRed,
-                                ),
-                              )
-                            else if (_presetSavedNotice && _extraPreset > 0)
-                              Text(
-                                'Saved ${_formatDurationLabel(_extraPreset)} as your extra preset.',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  color: sheetGreen,
-                                ),
-                              )
-                            else
-                              Text(
-                                _extraPreset > 0
-                                    ? 'Active extra preset: ${_formatDurationLabel(_extraPreset)}'
-                                    : 'Add 1 custom minute preset (1–1440) alongside defaults.',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: textSecondary,
+                                    if (_layoutStyle == layoutOptions[i].style)
+                                      Icon(
+                                        Icons.check_rounded,
+                                        size: 20,
+                                        color: sheetBlue,
+                                      ),
+                                  ],
                                 ),
                               ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      _sectionLabel('SOUND & HAPTICS'),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Column(
-                          children: [
-                            _buildSegmentedSetting<MuteTargetMode>(
-                              'Mute Mode',
-                              const {
-                                MuteTargetMode.vibrate: 'Vibrate',
-                                MuteTargetMode.silent: 'Full Silent',
-                              },
-                              _targetMode,
-                              sheetBlue,
-                              titleColor,
-                              fieldBg,
-                              (v) {
-                                setState(() => _targetMode = v);
-                                widget.onTargetModeChanged(v);
-                              },
-                            ),
-                            const SizedBox(height: 12),
-                            _buildSegmentedSetting<RestoreMode>(
-                              'Restore To',
-                              const {
-                                RestoreMode.previous: 'Previous',
-                                RestoreMode.ring: 'Always Ring',
-                              },
-                              _restoreMode,
-                              sheetBlue,
-                              titleColor,
-                              fieldBg,
-                              (v) {
-                                setState(() => _restoreMode = v);
-                                widget.onRestoreModeChanged(v);
-                              },
-                            ),
-                            const SizedBox(height: 12),
-                            _buildSegmentedSetting<CompletionHaptic>(
-                              'End Haptic',
-                              const {
-                                CompletionHaptic.double: 'Double',
-                                CompletionHaptic.single: 'Single',
-                                CompletionHaptic.off: 'Off',
-                              },
-                              _completionHaptic,
-                              sheetBlue,
-                              titleColor,
-                              fieldBg,
-                              (v) {
-                                setState(() => _completionHaptic = v);
-                                widget.onCompletionHapticChanged(v);
-                              },
                             ),
                           ],
-                        ),
+                        ],
                       ),
-                      const SizedBox(height: 18),
-                      _sectionLabel('AUTOMATION'),
-                      FutureBuilder<List<int>>(
-                        future: _countsFuture,
-                        builder: (context, snapshot) {
-                          final counts = snapshot.data ?? const [0, 0];
-                          return ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
-                            child: Material(
-                              color: cardBg,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _buildAutomationTile(
-                                    icon: Icons.schedule_rounded,
-                                    title: 'Schedules',
-                                    subtitle: counts[0] == 1
-                                        ? '1 weekly rule'
-                                        : '${counts[0]} weekly rules',
-                                    accent: sheetBlue,
-                                    titleColor: titleColor,
-                                    subtitleColor: textSecondary,
-                                    onTap: () async {
-                                      HapticFeedback.lightImpact();
-                                      await showModalBottomSheet<void>(
-                                        context: context,
-                                        isScrollControlled: true,
-                                        useSafeArea: true,
-                                        backgroundColor: Colors.transparent,
-                                        builder: (_) => SchedulesSheet(
-                                          channel: widget.channel,
-                                          defaultTargetMode: _targetMode.name,
-                                          defaultRestoreMode: _restoreMode.name,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  _sectionLabel('APPEARANCE', textSecondary),
+                  LiquidGlassSurface(
+                    borderRadius: 18,
+                    blurSigma: 0,
+                    elevated: true,
+                    padding: const EdgeInsets.all(4),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Row(
+                        children: themeOptions.map((item) {
+                          final selected = _themeMode == item.mode;
+                          return Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                widget.onThemeModeChanged(item.mode);
+                                setState(() => _themeMode = item.mode);
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                curve: Curves.easeOutCubic,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                  horizontal: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? sheetBlue.withValues(
+                                          alpha: p.isDark ? 0.20 : 0.14,
+                                        )
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: selected
+                                      ? Border.all(
+                                          color: sheetBlue.withValues(
+                                            alpha: 0.55,
+                                          ),
+                                          width: 0.8,
+                                        )
+                                      : null,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      item.icon,
+                                      size: 16,
+                                      color: selected
+                                          ? sheetBlue
+                                          : textSecondary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        item.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w500,
+                                          color: selected
+                                              ? sheetBlue
+                                              : titleColor,
                                         ),
-                                      );
-                                      if (mounted) {
-                                        setState(() {
-                                          _countsFuture =
-                                              _fetchAutomationCounts();
-                                        });
-                                      }
-                                    },
-                                  ),
-                                  Divider(
-                                    height: 0.5,
-                                    thickness: 0.5,
-                                    indent: 48,
-                                    color: sheetHairline.withValues(alpha: 0.55),
-                                  ),
-                                  _buildAutomationTile(
-                                    icon: Icons.location_on_outlined,
-                                    title: 'Location Places',
-                                    subtitle: counts[1] == 1
-                                        ? '1 saved place'
-                                        : '${counts[1]} saved places',
-                                    accent: sheetBlue,
-                                    titleColor: titleColor,
-                                    subtitleColor: textSecondary,
-                                    onTap: () async {
-                                      HapticFeedback.lightImpact();
-                                      await showModalBottomSheet<void>(
-                                        context: context,
-                                        isScrollControlled: true,
-                                        useSafeArea: true,
-                                        backgroundColor: Colors.transparent,
-                                        builder: (_) => GeofencesSheet(
-                                          channel: widget.channel,
-                                          defaultTargetMode: _targetMode.name,
-                                          defaultRestoreMode: _restoreMode.name,
-                                        ),
-                                      );
-                                      if (mounted) {
-                                        setState(() {
-                                          _countsFuture =
-                                              _fetchAutomationCounts();
-                                        });
-                                      }
-                                    },
-                                  ),
-                                ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           );
-                        },
+                        }).toList(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      _sectionLabel('EXTRA QUICK PRESET', textSecondary),
+                      const Spacer(),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                        child: Text(
+                          '1 custom slot',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: textSecondary,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                ),
+                  LiquidGlassSurface(
+                    borderRadius: 18,
+                    blurSigma: 0,
+                    elevated: true,
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.trackBg,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: p.rimSubtle,
+                                    width: 0.6,
+                                  ),
+                                ),
+                                child: TextField(
+                                  key: const ValueKey('extra_preset_input'),
+                                  controller: _presetController,
+                                  keyboardType: TextInputType.number,
+                                  textInputAction: TextInputAction.done,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                  onSubmitted: (_) => _saveExtraPreset(),
+                                  onChanged: (_) {
+                                    if (_presetError != null ||
+                                        _presetSavedNotice) {
+                                      setState(() {
+                                        _presetError = null;
+                                        _presetSavedNotice = false;
+                                      });
+                                    }
+                                  },
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: titleColor,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                  decoration: InputDecoration(
+                                    border: InputBorder.none,
+                                    hintText: 'e.g. 25',
+                                    hintStyle: TextStyle(
+                                      color: textSecondary,
+                                      fontWeight: FontWeight.w400,
+                                    ),
+                                    suffixText: 'min',
+                                    suffixStyle: TextStyle(
+                                      color: textSecondary,
+                                      fontSize: 13.5,
+                                    ),
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 10,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _sheetActionButton(
+                              'Save',
+                              bg: sheetBlue,
+                              fg: Colors.white,
+                              onPressed: _saveExtraPreset,
+                            ),
+                            if (_extraPreset > 0) ...[
+                              const SizedBox(width: 6),
+                              _sheetActionButton(
+                                'Clear',
+                                bg: sheetRed.withValues(alpha: 0.14),
+                                fg: sheetRed,
+                                horizontal: 12,
+                                onPressed: _clearExtraPreset,
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        if (_presetError != null)
+                          Text(
+                            _presetError!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: sheetRed,
+                            ),
+                          )
+                        else if (_presetSavedNotice && _extraPreset > 0)
+                          Text(
+                            'Saved ${_formatDurationLabel(_extraPreset)} as your extra preset.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: sheetGreen,
+                            ),
+                          )
+                        else
+                          Text(
+                            _extraPreset > 0
+                                ? 'Active extra preset: ${_formatDurationLabel(_extraPreset)}'
+                                : 'Add 1 custom minute preset (1–1440) alongside defaults.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  _sectionLabel('SOUND & HAPTICS', textSecondary),
+                  LiquidGlassSurface(
+                    borderRadius: 18,
+                    blurSigma: 0,
+                    elevated: true,
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      children: [
+                        _buildSegmentedSetting<MuteTargetMode>(
+                          'Mute Mode',
+                          const {
+                            MuteTargetMode.vibrate: 'Vibrate',
+                            MuteTargetMode.silent: 'Full Silent',
+                          },
+                          _targetMode,
+                          sheetBlue,
+                          titleColor,
+                          (v) {
+                            setState(() => _targetMode = v);
+                            widget.onTargetModeChanged(v);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        _buildSegmentedSetting<RestoreMode>(
+                          'Restore To',
+                          const {
+                            RestoreMode.previous: 'Previous',
+                            RestoreMode.ring: 'Always Ring',
+                          },
+                          _restoreMode,
+                          sheetBlue,
+                          titleColor,
+                          (v) {
+                            setState(() => _restoreMode = v);
+                            widget.onRestoreModeChanged(v);
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        _buildSegmentedSetting<CompletionHaptic>(
+                          'End Haptic',
+                          const {
+                            CompletionHaptic.double: 'Double',
+                            CompletionHaptic.single: 'Single',
+                            CompletionHaptic.off: 'Off',
+                          },
+                          _completionHaptic,
+                          sheetBlue,
+                          titleColor,
+                          (v) {
+                            setState(() => _completionHaptic = v);
+                            widget.onCompletionHapticChanged(v);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  _sectionLabel('AUTOMATION', textSecondary),
+                  FutureBuilder<List<int>>(
+                    future: _countsFuture,
+                    builder: (context, snapshot) {
+                      final counts = snapshot.data ?? const [0, 0];
+                      return LiquidGlassSurface(
+                        borderRadius: 18,
+                        blurSigma: 0,
+                        elevated: true,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildAutomationTile(
+                                icon: Icons.schedule_rounded,
+                                title: 'Schedules',
+                                subtitle: counts[0] == 1
+                                    ? '1 weekly rule'
+                                    : '${counts[0]} weekly rules',
+                                accent: sheetBlue,
+                                titleColor: titleColor,
+                                subtitleColor: textSecondary,
+                                onTap: () async {
+                                  HapticFeedback.lightImpact();
+                                  await showLiquidModalSheet<void>(
+                                    context: context,
+                                    builder: (_) => SchedulesSheet(
+                                      channel: widget.channel,
+                                      defaultTargetMode: _targetMode.name,
+                                      defaultRestoreMode: _restoreMode.name,
+                                    ),
+                                  );
+                                  if (mounted) {
+                                    setState(() {
+                                      _countsFuture = _fetchAutomationCounts();
+                                    });
+                                  }
+                                },
+                              ),
+                              Divider(
+                                height: 0.5,
+                                thickness: 0.5,
+                                indent: 48,
+                                color: p.rimSubtle,
+                              ),
+                              _buildAutomationTile(
+                                icon: Icons.location_on_outlined,
+                                title: 'Location Places',
+                                subtitle: counts[1] == 1
+                                    ? '1 saved place'
+                                    : '${counts[1]} saved places',
+                                accent: sheetBlue,
+                                titleColor: titleColor,
+                                subtitleColor: textSecondary,
+                                onTap: () async {
+                                  HapticFeedback.lightImpact();
+                                  await showLiquidModalSheet<void>(
+                                    context: context,
+                                    builder: (_) => GeofencesSheet(
+                                      channel: widget.channel,
+                                      defaultTargetMode: _targetMode.name,
+                                      defaultRestoreMode: _restoreMode.name,
+                                    ),
+                                  );
+                                  if (mounted) {
+                                    setState(() {
+                                      _countsFuture = _fetchAutomationCounts();
+                                    });
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -2717,7 +2924,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     T selected,
     Color accent,
     Color primaryText,
-    Color trackBg,
     ValueChanged<T> onSelect,
   ) {
     return Column(
@@ -2732,55 +2938,13 @@ class _SettingsSheetState extends State<_SettingsSheet> {
           ),
         ),
         const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: trackBg,
-            borderRadius: BorderRadius.circular(11),
-          ),
-          child: Row(
-            children: options.entries.map((entry) {
-              final active = entry.key == selected;
-              return Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    onSelect(entry.key);
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 140),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? accent.withValues(alpha: 0.14)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      border: active
-                          ? Border.all(
-                              color: accent.withValues(alpha: 0.55),
-                              width: 0.8,
-                            )
-                          : null,
-                    ),
-                    child: Center(
-                      child: Text(
-                        entry.value,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                              active ? FontWeight.w600 : FontWeight.w500,
-                          color: active ? accent : primaryText,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
+        LiquidSegmentedControl<T>(
+          options: options,
+          selected: selected,
+          onSelect: onSelect,
+          accentColor: accent,
+          useBlur: false,
+          compact: true,
         ),
       ],
     );
