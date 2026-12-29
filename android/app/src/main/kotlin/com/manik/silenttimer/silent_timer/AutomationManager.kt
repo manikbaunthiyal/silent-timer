@@ -30,8 +30,12 @@ object AutomationManager {
     private const val KEY_SCHEDULES = "schedules_json"
     private const val KEY_GEOFENCES = "geofences_json"
     private const val KEY_INSIDE_GEOFENCE_ID = "inside_geofence_id"
+    private const val KEY_SKIPPED_SCHEDULE_KEY = "skipped_schedule_key"
+    private const val KEY_PENDING_EXIT_GEOFENCE_IDS = "pending_exit_geofence_ids"
     private const val AUTOMATION_ALARM_REQ = 7201
     private const val GEOFENCE_REQ_BASE = 8200
+    private const val GEOFENCE_EXIT_REQ_BASE = 8300
+    private const val GEOFENCE_EXIT_DWELL_MS = 75_000L
     private const val MAX_GEOFENCE_SLOTS = 20
     const val EXTRA_GEOFENCE_ID = "geofence_id"
 
@@ -44,6 +48,7 @@ object AutomationManager {
         val targetMode: String,
         val restoreMode: String,
         val enabled: Boolean,
+        val skipNextOccurrence: Boolean = false,
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("id", id)
@@ -54,6 +59,7 @@ object AutomationManager {
             .put("targetMode", targetMode)
             .put("restoreMode", restoreMode)
             .put("enabled", enabled)
+            .put("skipNextOccurrence", skipNextOccurrence)
 
         fun toMap(): Map<String, Any> = mapOf(
             "id" to id,
@@ -64,6 +70,7 @@ object AutomationManager {
             "targetMode" to targetMode,
             "restoreMode" to restoreMode,
             "enabled" to enabled,
+            "skipNextOccurrence" to skipNextOccurrence,
         )
     }
 
@@ -142,6 +149,7 @@ object AutomationManager {
                             targetMode = if (o.optString("targetMode") == "silent") "silent" else "vibrate",
                             restoreMode = if (o.optString("restoreMode") == "ring") "ring" else "previous",
                             enabled = o.optBoolean("enabled", true),
+                            skipNextOccurrence = o.optBoolean("skipNextOccurrence", false),
                         )
                     )
                 }
@@ -169,6 +177,7 @@ object AutomationManager {
                 targetMode = if (raw["targetMode"] == "silent") "silent" else "vibrate",
                 restoreMode = if (raw["restoreMode"] == "ring") "ring" else "previous",
                 enabled = (raw["enabled"] as? Boolean) ?: true,
+                skipNextOccurrence = (raw["skipNextOccurrence"] as? Boolean) ?: false,
             )
             arr.put(rule.toJson())
         }
@@ -177,6 +186,35 @@ object AutomationManager {
             .commit()
         evaluateSchedulesAndReschedule(context.applicationContext)
         return ok
+    }
+
+    @Synchronized
+    fun skipNextSchedule(context: Context, id: String, skip: Boolean): Map<String, Any>? {
+        if (id.isBlank()) return null
+        val appContext = context.applicationContext
+        val rules = getSchedules(appContext)
+        var updatedRule: ScheduleRule? = null
+        val arr = JSONArray()
+        for (rule in rules) {
+            val next = if (rule.id == id) {
+                rule.copy(skipNextOccurrence = skip).also { updatedRule = it }
+            } else {
+                rule
+            }
+            arr.put(next.toJson())
+        }
+        if (updatedRule == null) return null
+        val editor = SilentTimerManager.prefs(appContext).edit()
+            .putString(KEY_SCHEDULES, arr.toString())
+        if (!skip) {
+            val skippedKey = SilentTimerManager.prefs(appContext).getString(KEY_SKIPPED_SCHEDULE_KEY, "") ?: ""
+            if (skippedKey.startsWith("$id:")) {
+                editor.remove(KEY_SKIPPED_SCHEDULE_KEY)
+            }
+        }
+        editor.commit()
+        evaluateSchedulesAndReschedule(appContext)
+        return updatedRule?.toMap()
     }
 
     fun getGeofences(context: Context): List<GeofenceRule> {
@@ -279,23 +317,30 @@ object AutomationManager {
         return startCal.timeInMillis to endCal.timeInMillis
     }
 
-    private fun activeWindowEndMs(
+    private fun activeWindowBoundsMs(
         daysMask: Int,
         startMinutes: Int,
         endMinutes: Int,
         now: Long,
-    ): Long? {
+    ): Pair<Long, Long>? {
         if (daysMask == 0) return null
         for (dayOffset in -1..0) {
             val cal = Calendar.getInstance().apply {
                 timeInMillis = now
                 add(Calendar.DAY_OF_YEAR, dayOffset)
             }
-            val (startMs, endMs) = windowForDay(daysMask, startMinutes, endMinutes, cal) ?: continue
-            if (now in startMs until endMs) return endMs
+            val bounds = windowForDay(daysMask, startMinutes, endMinutes, cal) ?: continue
+            if (now in bounds.first until bounds.second) return bounds
         }
         return null
     }
+
+    private fun activeWindowEndMs(
+        daysMask: Int,
+        startMinutes: Int,
+        endMinutes: Int,
+        now: Long,
+    ): Long? = activeWindowBoundsMs(daysMask, startMinutes, endMinutes, now)?.second
 
     private fun nextWindowTransitionMs(
         daysMask: Int,
@@ -317,14 +362,49 @@ object AutomationManager {
         return soonest
     }
 
-    private fun activeScheduleAt(rules: List<ScheduleRule>, now: Long): Pair<ScheduleRule, Long>? {
+    private fun activeScheduleAt(rules: List<ScheduleRule>, now: Long): Triple<ScheduleRule, Long, Long>? {
         for (rule in rules) {
             if (!rule.enabled) continue
-            val endMs = activeWindowEndMs(rule.daysMask, rule.startMinutes, rule.endMinutes, now)
-            if (endMs != null) return rule to endMs
+            val bounds = activeWindowBoundsMs(rule.daysMask, rule.startMinutes, rule.endMinutes, now)
+            if (bounds != null) return Triple(rule, bounds.first, bounds.second)
         }
         return null
     }
+
+    private fun persistSchedulesOnly(context: Context, rules: List<ScheduleRule>) {
+        val arr = JSONArray()
+        for (rule in rules) arr.put(rule.toJson())
+        SilentTimerManager.prefs(context).edit()
+            .putString(KEY_SCHEDULES, arr.toString())
+            .commit()
+    }
+
+    fun getActiveAutomationReason(context: Context, now: Long = System.currentTimeMillis()): String? {
+        val appContext = context.applicationContext
+        val p = SilentTimerManager.prefs(appContext)
+        val skippedKey = p.getString(KEY_SKIPPED_SCHEDULE_KEY, "") ?: ""
+
+        val activePair = activeScheduleAt(getSchedules(appContext), now)
+        if (activePair != null) {
+            val (rule, startMs, _) = activePair
+            val windowKey = "${rule.id}:$startMs"
+            if (!rule.skipNextOccurrence && skippedKey != windowKey) {
+                return rule.label
+            }
+        }
+
+        val insideId = p.getString(KEY_INSIDE_GEOFENCE_ID, "") ?: ""
+        if (insideId.isNotEmpty()) {
+            val geo = getGeofences(appContext).firstOrNull { it.id == insideId && it.enabled }
+            if (geo != null && geofenceWindowDeadline(geo, now) != null) {
+                return geo.name
+            }
+        }
+        return null
+    }
+
+    fun hasActiveAutomation(context: Context, now: Long = System.currentTimeMillis()): Boolean =
+        getActiveAutomationReason(context, now) != null
 
     private fun nextAutomationTransitionMs(
         schedules: List<ScheduleRule>,
@@ -366,11 +446,33 @@ object AutomationManager {
         val alarm = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = automationPendingIntent(appContext)
 
-        val activePair = activeScheduleAt(rules, now)
+        val p = SilentTimerManager.prefs(appContext)
+        val activeTriple = activeScheduleAt(rules, now)
         val activeSource = SilentTimerManager.getActiveSource(appContext)
+        val skippedKey = p.getString(KEY_SKIPPED_SCHEDULE_KEY, "") ?: ""
 
-        if (activePair != null) {
-            val (rule, endMs) = activePair
+        var effectiveSchedule: Pair<ScheduleRule, Long>? = null
+        if (activeTriple != null) {
+            val (rule, startMs, endMs) = activeTriple
+            val windowKey = "${rule.id}:$startMs"
+            if (rule.skipNextOccurrence) {
+                val updated = rules.map {
+                    if (it.id == rule.id) it.copy(skipNextOccurrence = false) else it
+                }
+                persistSchedulesOnly(appContext, updated)
+                p.edit().putString(KEY_SKIPPED_SCHEDULE_KEY, windowKey).commit()
+                Log.i(TAG, "SCHEDULE SKIPPED: ${rule.label} ($windowKey)")
+            } else if (skippedKey == windowKey) {
+                Log.i(TAG, "SCHEDULE REMAINS SKIPPED for current window: ${rule.label}")
+            } else {
+                effectiveSchedule = rule to endMs
+            }
+        } else if (skippedKey.isNotEmpty()) {
+            p.edit().remove(KEY_SKIPPED_SCHEDULE_KEY).commit()
+        }
+
+        if (effectiveSchedule != null) {
+            val (rule, endMs) = effectiveSchedule
             val source = "schedule:${rule.id}"
             // If another schedule ended cleanly or changed, release old schedule first unless same.
             if (activeSource.startsWith("schedule:") && activeSource != source) {
@@ -526,10 +628,78 @@ object AutomationManager {
         )
     }
 
+    private fun geofenceExitPendingIntent(context: Context, slot: Int, ruleId: String): PendingIntent {
+        val intent = Intent(context, RestoreSoundReceiver::class.java).apply {
+            action = SilentTimerManager.ACTION_GEOFENCE_EXIT_DWELL
+            putExtra(EXTRA_GEOFENCE_ID, ruleId)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            GEOFENCE_EXIT_REQ_BASE + slot,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun pendingExitIds(context: Context): MutableSet<String> =
+        SilentTimerManager.prefs(context)
+            .getStringSet(KEY_PENDING_EXIT_GEOFENCE_IDS, emptySet())
+            ?.toMutableSet()
+            ?: mutableSetOf()
+
+    private fun setPendingExitId(context: Context, ruleId: String, pending: Boolean) {
+        val ids = pendingExitIds(context)
+        val changed = if (pending) ids.add(ruleId) else ids.remove(ruleId)
+        if (changed) {
+            SilentTimerManager.prefs(context).edit()
+                .putStringSet(KEY_PENDING_EXIT_GEOFENCE_IDS, ids)
+                .commit()
+        }
+    }
+
+    private fun cancelGeofenceExitDwell(context: Context, ruleId: String) {
+        val rules = getGeofences(context)
+        val slot = rules.indexOfFirst { it.id == ruleId }
+        if (slot in 0 until MAX_GEOFENCE_SLOTS) {
+            val pi = geofenceExitPendingIntent(context, slot, ruleId)
+            val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            try {
+                alarm?.cancel(pi)
+            } catch (_: Exception) {}
+            pi.cancel()
+        }
+        setPendingExitId(context, ruleId, false)
+    }
+
+    private fun scheduleGeofenceExitDwell(context: Context, ruleId: String) {
+        val rules = getGeofences(context)
+        val slot = rules.indexOfFirst { it.id == ruleId }
+        if (slot !in 0 until MAX_GEOFENCE_SLOTS) {
+            confirmGeofenceExit(context, ruleId, fromService = false)
+            return
+        }
+        setPendingExitId(context, ruleId, true)
+        val triggerAtMs = System.currentTimeMillis() + GEOFENCE_EXIT_DWELL_MS
+        SilentTimerManager.scheduleExactOrFallbackAlarm(
+            context = context,
+            triggerAtMs = triggerAtMs,
+            pendingIntent = geofenceExitPendingIntent(context, slot, ruleId),
+            tagLabel = "geofence exit dwell=$ruleId",
+        )
+    }
+
     @Synchronized
     fun syncGeofences(context: Context) {
         val appContext = context.applicationContext
         val lm = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        val enabledIds = getGeofences(appContext).filter { it.enabled }.map { it.id }.toSet()
+        val stalePending = pendingExitIds(appContext).filterNot { it in enabledIds }
+        if (stalePending.isNotEmpty()) {
+            val kept = pendingExitIds(appContext).filter { it in enabledIds }.toSet()
+            SilentTimerManager.prefs(appContext).edit()
+                .putStringSet(KEY_PENDING_EXIT_GEOFENCE_IDS, kept)
+                .commit()
+        }
 
         for (slot in 0 until MAX_GEOFENCE_SLOTS) {
             val emptyIntent = PendingIntent.getBroadcast(
@@ -585,15 +755,35 @@ object AutomationManager {
         val source = "geofence:${rule.id}"
 
         if (entering) {
+            cancelGeofenceExitDwell(appContext, rule.id)
             p.edit().putString(KEY_INSIDE_GEOFENCE_ID, rule.id).commit()
             SilentTimerManager.clearSuppressedForSource(appContext, source)
             evaluateGeofenceIfInside(appContext, fromService = fromService)
         } else {
-            if (p.getString(KEY_INSIDE_GEOFENCE_ID, "") == rule.id) {
-                p.edit().remove(KEY_INSIDE_GEOFENCE_ID).commit()
-            }
-            SilentTimerManager.releaseAutomationMute(appContext, source, fromService = fromService)
+            // Apply 75s exit-dwell hysteresis to avoid false sound restores from indoor GPS drift.
+            Log.i(TAG, "GEOFENCE EXIT DWELL STARTED (75s): ${rule.name}")
+            scheduleGeofenceExitDwell(appContext, rule.id)
         }
+    }
+
+    @Synchronized
+    fun confirmGeofenceExit(
+        context: Context,
+        ruleId: String,
+        fromService: Boolean = false,
+    ) {
+        val appContext = context.applicationContext
+        if (ruleId !in pendingExitIds(appContext)) {
+            Log.i(TAG, "GEOFENCE EXIT CANCELLED (re-entered during dwell): $ruleId")
+            return
+        }
+        setPendingExitId(appContext, ruleId, false)
+        val p = SilentTimerManager.prefs(appContext)
+        if (p.getString(KEY_INSIDE_GEOFENCE_ID, "") == ruleId) {
+            p.edit().remove(KEY_INSIDE_GEOFENCE_ID).commit()
+        }
+        SilentTimerManager.releaseAutomationMute(appContext, "geofence:$ruleId", fromService = fromService)
+        evaluateSchedulesAndReschedule(appContext, fromService = fromService)
     }
 
     fun captureCurrentLocation(
@@ -757,6 +947,73 @@ object AutomationManager {
             Log.w(TAG, "Geocoder lookup failed for '$trimmed'", e)
             handler.post { onComplete(emptyList()) }
         }
+    }
+
+    fun exportSchedulesJson(context: Context): JSONArray {
+        val arr = JSONArray()
+        for (rule in getSchedules(context)) arr.put(rule.toJson())
+        return arr
+    }
+
+    fun exportGeofencesJson(context: Context): JSONArray {
+        val arr = JSONArray()
+        for (rule in getGeofences(context)) arr.put(rule.toJson())
+        return arr
+    }
+
+    @Synchronized
+    fun importBackupPayload(context: Context, root: JSONObject): Pair<Int, Int> {
+        val appContext = context.applicationContext
+        root.optJSONObject("preferences")?.let {
+            SilentTimerManager.restorePrefsFromJson(appContext, it)
+        }
+        val schedulesList = mutableListOf<Map<String, Any?>>()
+        val schedulesArr = root.optJSONArray("schedules")
+        if (schedulesArr != null) {
+            for (i in 0 until schedulesArr.length()) {
+                val o = schedulesArr.optJSONObject(i) ?: continue
+                schedulesList.add(
+                    mapOf(
+                        "id" to o.optString("id", ""),
+                        "label" to o.optString("label", "Schedule"),
+                        "daysMask" to o.optInt("daysMask", 127),
+                        "startMinutes" to o.optInt("startMinutes", -1),
+                        "endMinutes" to o.optInt("endMinutes", -1),
+                        "targetMode" to o.optString("targetMode", "vibrate"),
+                        "restoreMode" to o.optString("restoreMode", "previous"),
+                        "enabled" to o.optBoolean("enabled", true),
+                        "skipNextOccurrence" to o.optBoolean("skipNextOccurrence", false),
+                    )
+                )
+            }
+        }
+        saveSchedules(appContext, schedulesList)
+
+        val geofencesList = mutableListOf<Map<String, Any?>>()
+        val geofencesArr = root.optJSONArray("geofences")
+        if (geofencesArr != null) {
+            for (i in 0 until geofencesArr.length()) {
+                val o = geofencesArr.optJSONObject(i) ?: continue
+                if (!o.has("latitude") || !o.has("longitude")) continue
+                geofencesList.add(
+                    mapOf(
+                        "id" to o.optString("id", ""),
+                        "name" to o.optString("name", "Place"),
+                        "latitude" to o.optDouble("latitude", 0.0),
+                        "longitude" to o.optDouble("longitude", 0.0),
+                        "radiusMeters" to o.optInt("radiusMeters", 200),
+                        "daysMask" to o.optInt("daysMask", 127),
+                        "startMinutes" to o.optInt("startMinutes", -1),
+                        "endMinutes" to o.optInt("endMinutes", -1),
+                        "targetMode" to o.optString("targetMode", "vibrate"),
+                        "restoreMode" to o.optString("restoreMode", "previous"),
+                        "enabled" to o.optBoolean("enabled", true),
+                    )
+                )
+            }
+        }
+        saveGeofences(appContext, geofencesList)
+        return getSchedules(appContext).size to getGeofences(appContext).size
     }
 
     fun syncAllOnBoot(context: Context) {

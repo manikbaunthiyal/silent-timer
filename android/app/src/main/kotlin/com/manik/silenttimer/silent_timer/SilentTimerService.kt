@@ -95,6 +95,12 @@ class SilentTimerService : Service() {
                         AutomationManager.handleGeofenceTransition(context, id, entering, fromService = fromService)
                     }
                 }
+                SilentTimerManager.ACTION_GEOFENCE_EXIT_DWELL -> {
+                    val id = intent.getStringExtra(AutomationManager.EXTRA_GEOFENCE_ID)
+                    if (!id.isNullOrBlank()) {
+                        AutomationManager.confirmGeofenceExit(context, id, fromService = fromService)
+                    }
+                }
                 SilentTimerManager.ACTION_SYNC_BOOT ->
                     SilentTimerManager.syncStateOnBoot(context, fromService = fromService)
                 SilentTimerManager.ACTION_TIMER_EXPIRED -> {

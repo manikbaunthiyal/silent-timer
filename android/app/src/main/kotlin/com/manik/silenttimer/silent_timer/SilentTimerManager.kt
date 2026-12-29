@@ -54,6 +54,7 @@ object SilentTimerManager {
     const val ACTION_TIMER_EXPIRED = "com.manik.silenttimer.ACTION_TIMER_EXPIRED"
     const val ACTION_AUTOMATION_ALARM = "com.manik.silenttimer.ACTION_AUTOMATION_ALARM"
     const val ACTION_GEOFENCE_EVENT = "com.manik.silenttimer.ACTION_GEOFENCE_EVENT"
+    const val ACTION_GEOFENCE_EXIT_DWELL = "com.manik.silenttimer.ACTION_GEOFENCE_EXIT_DWELL"
     const val ACTION_SYNC_BOOT = "com.manik.silenttimer.ACTION_SYNC_BOOT"
 
     private val DEFAULT_PRESETS = setOf(5, 15, 30, 60, 120)
@@ -113,6 +114,17 @@ object SilentTimerManager {
     fun canPostPromotedNotifications(context: Context): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA ||
             notificationManager(context).canPostPromotedNotifications()
+    }
+
+    fun canPostPromotedNotificationsReflective(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return true
+        return try {
+            val nm = notificationManager(context)
+            val method = nm.javaClass.getMethod("canPostPromotedNotifications")
+            (method.invoke(nm) as? Boolean) ?: true
+        } catch (_: Exception) {
+            true
+        }
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
@@ -312,6 +324,40 @@ object SilentTimerManager {
         return if (extra > 0) extra else 15
     }
 
+    fun exportPrefsMap(context: Context): Map<String, Any> = mapOf(
+        "themeMode" to getThemeMode(context),
+        "layoutStyle" to getLayoutStyle(context),
+        "extraPresetMinutes" to getExtraPresetMinutes(context),
+        "targetMode" to getTargetMode(context),
+        "restoreMode" to getRestoreMode(context),
+        "completionHaptic" to getCompletionHaptic(context),
+        "recentDurations" to getRecentDurations(context),
+    )
+
+    fun restorePrefsFromJson(context: Context, prefsObj: org.json.JSONObject) {
+        if (prefsObj.has("themeMode")) setThemeMode(context, prefsObj.optString("themeMode", "system"))
+        if (prefsObj.has("layoutStyle")) setLayoutStyle(context, prefsObj.optString("layoutStyle", "clock"))
+        if (prefsObj.has("extraPresetMinutes")) {
+            setExtraPresetMinutes(context, prefsObj.optInt("extraPresetMinutes", 0))
+        }
+        if (prefsObj.has("targetMode")) setTargetMode(context, prefsObj.optString("targetMode", "vibrate"))
+        if (prefsObj.has("restoreMode")) setRestoreMode(context, prefsObj.optString("restoreMode", "previous"))
+        if (prefsObj.has("completionHaptic")) {
+            setCompletionHaptic(context, prefsObj.optString("completionHaptic", "double"))
+        }
+        val recentArr = prefsObj.optJSONArray("recentDurations")
+        if (recentArr != null) {
+            val cleaned = (0 until recentArr.length())
+                .mapNotNull { recentArr.optInt(it, -1).takeIf { m -> m in 1..1440 && !DEFAULT_PRESETS.contains(m) } }
+                .distinct()
+                .take(3)
+            prefs(context).edit()
+                .putString(KEY_RECENT_CUSTOM, cleaned.joinToString(","))
+                .commit()
+        }
+        notifySurfaces(context)
+    }
+
     private fun desiredRestoreRingerMode(p: SharedPreferences, context: Context): Int {
         val overrideRule = p.getString(KEY_RULE_RESTORE_MODE, null)
         val effective = overrideRule ?: getRestoreMode(context)
@@ -441,6 +487,7 @@ object SilentTimerManager {
         }
 
         val desiredRestore = desiredRestoreRingerMode(p, appContext)
+        val previousMode = p.getInt(KEY_PREVIOUS_MODE, AudioManager.RINGER_MODE_NORMAL)
         cancelAlarm(appContext, currentSession)
 
         if (activeSource.startsWith("schedule:") || activeSource.startsWith("geofence:")) {
@@ -448,6 +495,16 @@ object SilentTimerManager {
         }
 
         clearActiveTimer(p, currentSession)
+
+        // Enforce Manual Timer > Active Schedule / Geofence > Base Mode on manual stop.
+        if (activeSource == "manual" && AutomationManager.hasActiveAutomation(appContext)) {
+            p.edit().putInt(KEY_PREVIOUS_MODE, previousMode).commit()
+            AutomationManager.evaluateAfterManualEnd(appContext, fromService = fromService)
+            if (getActiveSource(appContext).isNotEmpty()) {
+                notifySurfaces(appContext)
+                return true
+            }
+        }
 
         val restored = if (!hasPermission(appContext)) {
             Log.w(TAG, "Stop: notification policy access missing; cleared timer state")
@@ -495,12 +552,27 @@ object SilentTimerManager {
         }
 
         val desiredRestore = desiredRestoreRingerMode(p, appContext)
+        val previousMode = p.getInt(KEY_PREVIOUS_MODE, AudioManager.RINGER_MODE_NORMAL)
         val appliedMode = p.getInt(KEY_APPLIED_MODE, -1)
         val audio = audioManager(appContext)
         val userModifiedManually = appliedMode != -1 && audio.ringerMode != appliedMode
 
         clearActiveTimer(p, session)
         cancelAlarm(appContext, session)
+
+        val handoffToAutomation = AutomationManager.hasActiveAutomation(appContext)
+        if (handoffToAutomation) {
+            if (vibrateOnEnd) vibrateCompletionAlert(appContext)
+            if (!userModifiedManually) {
+                p.edit().putInt(KEY_PREVIOUS_MODE, previousMode).commit()
+            }
+            AutomationManager.evaluateAfterManualEnd(appContext, fromService = fromService)
+            if (getActiveSource(appContext).isNotEmpty()) {
+                Log.i(TAG, "RESTORE HANDOFF: active automation took over (${getActiveSource(appContext)})")
+                notifySurfaces(appContext)
+                return
+            }
+        }
 
         if (userModifiedManually) {
             Log.i(TAG, "RESTORE SKIPPED: user manually set ${modeName(audio.ringerMode)}")

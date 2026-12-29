@@ -28,6 +28,14 @@ void main() {
   bool mapPickerOpened = false;
   String activeSource = '';
   String activeLabel = '';
+  String? activeAutomationReason;
+  Map<String, dynamic>? nextAlarmClock;
+  Map<String, dynamic>? reliabilityHealth;
+  String? openedReliabilityTarget;
+  String? skippedScheduleId;
+  bool? skippedScheduleValue;
+  bool exportBackupCalled = false;
+  bool importBackupCalled = false;
 
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -50,6 +58,21 @@ void main() {
     mapPickerOpened = false;
     activeSource = '';
     activeLabel = '';
+    activeAutomationReason = null;
+    nextAlarmClock = null;
+    reliabilityHealth = {
+      'ignoringBatteryOptimizations': true,
+      'canScheduleExactAlarms': true,
+      'dndAccessGranted': true,
+      'backgroundLocationGranted': true,
+      'promotedNotificationsAllowed': true,
+      'allHealthy': true,
+    };
+    openedReliabilityTarget = null;
+    skippedScheduleId = null;
+    skippedScheduleValue = null;
+    exportBackupCalled = false;
+    importBackupCalled = false;
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -78,7 +101,30 @@ void main() {
             'totalDurationMs': totalDurationMs,
             'source': activeSource,
             'label': activeLabel,
+            'activeAutomationReason': activeAutomationReason,
           };
+        case 'getNextAlarmClock':
+          return nextAlarmClock;
+        case 'getReliabilityHealth':
+          return reliabilityHealth;
+        case 'openReliabilitySetting':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          openedReliabilityTarget = args['target'] as String?;
+          return true;
+        case 'skipNextSchedule':
+          final args = call.arguments as Map<dynamic, dynamic>;
+          skippedScheduleId = args['id'] as String?;
+          skippedScheduleValue = args['skip'] as bool?;
+          for (int i = 0; i < schedules.length; i++) {
+            if (schedules[i]['id'] == skippedScheduleId) {
+              schedules[i] = {
+                ...schedules[i],
+                'skipNextOccurrence': skippedScheduleValue ?? false,
+              };
+              return schedules[i];
+            }
+          }
+          return null;
         case 'getThemeMode':
           return savedThemeMode;
         case 'setThemeMode':
@@ -154,6 +200,20 @@ void main() {
           return true;
         case 'getLaunchAction':
           return null;
+        case 'exportBackupJson':
+          exportBackupCalled = true;
+          return {
+            'status': 'saved',
+            'schedulesCount': schedules.length,
+            'geofencesCount': geofences.length,
+          };
+        case 'importBackupJson':
+          importBackupCalled = true;
+          return {
+            'status': 'restored',
+            'schedulesCount': 1,
+            'geofencesCount': 1,
+          };
         case 'startTimer':
           final args = call.arguments as Map<dynamic, dynamic>;
           startedMinutes = args['minutes'] as int;
@@ -633,5 +693,117 @@ void main() {
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await verifyGlassForBrightness(Brightness.dark);
     await verifyGlassForBrightness(Brightness.light);
+  });
+
+  testWidgets('Until Next Alarm chip renders and starts timer',
+      (WidgetTester tester) async {
+    final alarmTime = DateTime(2026, 12, 29, 6, 30);
+    nextAlarmClock = {
+      'triggerTimeMillis': alarmTime.millisecondsSinceEpoch,
+      'remainingMinutes': 42,
+    };
+
+    await tester.pumpWidget(const SilentTimerApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Until 6:30 AM'), findsOneWidget);
+    await tester.tap(find.text('Until 6:30 AM'));
+    await tester.pumpAndSettle();
+
+    expect(startedMinutes, 42);
+  });
+
+  testWidgets('Reliability Health Check shows amber item and opens setting',
+      (WidgetTester tester) async {
+    reliabilityHealth = {
+      'ignoringBatteryOptimizations': false,
+      'canScheduleExactAlarms': true,
+      'dndAccessGranted': true,
+      'backgroundLocationGranted': true,
+      'promotedNotificationsAllowed': true,
+      'allHealthy': false,
+    };
+
+    await tester.pumpWidget(const SilentTimerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('RELIABILITY HEALTH'), findsOneWidget);
+    await tester.ensureVisible(find.text('Battery Optimization'));
+    await tester.tap(find.text('Battery Optimization'));
+    await tester.pumpAndSettle();
+
+    expect(openedReliabilityTarget, 'battery');
+  });
+
+  testWidgets('SchedulesSheet Skip next invokes skipNextSchedule',
+      (WidgetTester tester) async {
+    schedules = [
+      {
+        'id': 'sch_1',
+        'label': 'Morning Standup',
+        'daysMask': 31,
+        'startMinutes': 540,
+        'endMinutes': 600,
+        'targetMode': 'vibrate',
+        'restoreMode': 'previous',
+        'enabled': true,
+        'skipNextOccurrence': false,
+      },
+    ];
+
+    await tester.pumpWidget(const SilentTimerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Schedules'));
+    await tester.tap(find.text('Schedules'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Skip next'), findsOneWidget);
+    await tester.tap(find.text('Skip next'));
+    await tester.pumpAndSettle();
+
+    expect(skippedScheduleId, 'sch_1');
+    expect(skippedScheduleValue, isTrue);
+    expect(find.text('Skipping next'), findsOneWidget);
+  });
+
+  testWidgets('SettingsSheet Export and Import Backup invoke SAF handlers',
+      (WidgetTester tester) async {
+    schedules = [
+      {
+        'id': 'sch_1',
+        'label': 'Focus',
+        'daysMask': 31,
+        'startMinutes': 540,
+        'endMinutes': 600,
+        'targetMode': 'vibrate',
+        'restoreMode': 'previous',
+        'enabled': true,
+      },
+    ];
+    await tester.pumpWidget(const SilentTimerApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Export Backup'));
+    await tester.tap(find.text('Export Backup'));
+    await tester.pumpAndSettle();
+
+    expect(exportBackupCalled, isTrue);
+    expect(find.text('Saved 1 schedule(s), 0 place(s).'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Import Backup'));
+    await tester.tap(find.text('Import Backup'));
+    await tester.pumpAndSettle();
+
+    expect(importBackupCalled, isTrue);
+    expect(find.text('Restored 1 schedule(s), 1 place(s).'), findsOneWidget);
   });
 }

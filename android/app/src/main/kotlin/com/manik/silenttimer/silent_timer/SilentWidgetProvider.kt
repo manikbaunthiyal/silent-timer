@@ -42,6 +42,7 @@ class SilentWidgetProvider : AppWidgetProvider() {
             val remainingMs = SilentTimerManager.getRemainingTime(context)
             val source = SilentTimerManager.getActiveSource(context)
             val label = SilentTimerManager.getActiveLabel(context)
+            val reason = AutomationManager.getActiveAutomationReason(context)
             val targetMode = SilentTimerManager.getTargetMode(context)
             val quickMin = SilentTimerManager.getWidgetPresetMinutes(context)
 
@@ -100,7 +101,7 @@ class SilentWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_title, label.ifBlank { "Location Mute" })
                     views.setViewVisibility(R.id.widget_chronometer, View.GONE)
                     views.setViewVisibility(R.id.widget_subtitle, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_subtitle, "Inside quiet zone")
+                    views.setTextViewText(R.id.widget_subtitle, "Location rule active")
                     views.setTextViewText(R.id.widget_action_btn, "Stop")
                     views.setInt(R.id.widget_action_btn, "setBackgroundResource", R.drawable.widget_btn_stop)
                     views.setTextColor(R.id.widget_action_btn, 0xFFFF453A.toInt())
@@ -111,7 +112,9 @@ class SilentWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_subtitle, View.VISIBLE)
                     views.setTextViewText(
                         R.id.widget_subtitle,
-                        if (targetMode == "silent") "Ready · Silent" else "Ready · Vibration"
+                        if (reason != null) "Rule: $reason"
+                        else if (targetMode == "silent") "Ready · Silent"
+                        else "Ready · Vibration"
                     )
                     views.setTextViewText(R.id.widget_action_btn, shortLabel(quickMin))
                     views.setInt(R.id.widget_action_btn, "setBackgroundResource", R.drawable.widget_btn_primary)

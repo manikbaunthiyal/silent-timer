@@ -100,21 +100,36 @@ class SilentTileService : TileService() {
         val tile = qsTile ?: return
         val remainingMs = SilentTimerManager.getRemainingTime(this)
         val source = SilentTimerManager.getActiveSource(this)
+        val label = SilentTimerManager.getActiveLabel(this)
+        val reason = AutomationManager.getActiveAutomationReason(this)
         if (remainingMs > 0L) {
+            val minsLeft = ((remainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
             tile.icon = createDigitIcon(formatTime(remainingMs))
             tile.label = "Silent Timer"
             tile.state = Tile.STATE_ACTIVE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Tap to stop"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                tile.subtitle = if (source.startsWith("schedule:") && label.isNotEmpty()) {
+                    "$label · ${minsLeft}m left"
+                } else {
+                    "${minsLeft}m left"
+                }
+            }
         } else if (source.startsWith("geofence:")) {
+            val placeName = label.ifBlank { "Location Mute" }
             tile.icon = createDigitIcon("LOC")
-            tile.label = SilentTimerManager.getActiveLabel(this).ifBlank { "Silent Timer" }
+            tile.label = placeName
             tile.state = Tile.STATE_ACTIVE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Tap to stop"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = placeName
+        } else if (reason != null) {
+            tile.icon = createDigitIcon("AUTO")
+            tile.label = "Silent Timer"
+            tile.state = Tile.STATE_ACTIVE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = reason
         } else {
             tile.icon = createDigitIcon("ST")
             tile.label = "Silent Timer"
             tile.state = Tile.STATE_INACTIVE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Tap to choose duration"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = "Off"
         }
         tile.updateTile()
     }

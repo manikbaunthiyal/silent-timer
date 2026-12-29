@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'liquid_glass.dart';
+import 'timer_bridge.dart';
 
 const List<String> _weekdayShort = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const List<String> _weekdayNames = [
@@ -537,6 +538,9 @@ class _SchedulesSheetState extends State<SchedulesSheet> {
                           final start = rule['startMinutes'] as int? ?? 540;
                           final end = rule['endMinutes'] as int? ?? 1020;
                           final mask = rule['daysMask'] as int? ?? 127;
+                          final skipNext =
+                              rule['skipNextOccurrence'] as bool? ?? false;
+                          final id = (rule['id'] as String?) ?? '';
                           final mode = (rule['targetMode'] == 'silent')
                               ? 'Silent'
                               : 'Vibrate';
@@ -578,6 +582,78 @@ class _SchedulesSheetState extends State<SchedulesSheet> {
                                           fontWeight: FontWeight.w500,
                                         ),
                                       ),
+                                      if (enabled && id.isNotEmpty) ...[
+                                        const SizedBox(height: 6),
+                                        LiquidPressScale(
+                                          child: InkWell(
+                                            borderRadius:
+                                                BorderRadius.circular(14),
+                                            onTap: () async {
+                                              HapticFeedback.selectionClick();
+                                              final nextSkip = !skipNext;
+                                              final updated =
+                                                  await skipNextSchedule(
+                                                id,
+                                                nextSkip,
+                                              );
+                                              if (!mounted) return;
+                                              setState(() {
+                                                _rules = [
+                                                  for (int i = 0;
+                                                      i < _rules.length;
+                                                      i++)
+                                                    if (i == index)
+                                                      updated ??
+                                                          {
+                                                            ..._rules[i],
+                                                            'skipNextOccurrence':
+                                                                nextSkip,
+                                                          }
+                                                    else
+                                                      _rules[i],
+                                                ];
+                                              });
+                                            },
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 9,
+                                                vertical: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: skipNext
+                                                    ? palette.orange
+                                                        .withValues(alpha: 0.16)
+                                                    : palette.trackBg
+                                                        .withValues(alpha: 0.6),
+                                                borderRadius:
+                                                    BorderRadius.circular(14),
+                                                border: Border.all(
+                                                  color: skipNext
+                                                      ? palette.orange
+                                                          .withValues(
+                                                          alpha: 0.55,
+                                                        )
+                                                      : palette.rimSubtle,
+                                                  width: 0.7,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                skipNext
+                                                    ? 'Skipping next'
+                                                    : 'Skip next',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: skipNext
+                                                      ? palette.orange
+                                                      : palette.textSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),

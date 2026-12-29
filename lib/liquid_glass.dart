@@ -150,8 +150,9 @@ class LiquidBackdrop extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(
-            child: LayoutBuilder(
+          RepaintBoundary(
+            child: IgnorePointer(
+              child: LayoutBuilder(
               builder: (context, constraints) {
                 final w = constraints.maxWidth;
                 final h = constraints.maxHeight;
@@ -207,6 +208,7 @@ class LiquidBackdrop extends StatelessWidget {
                 );
               },
             ),
+            ),
           ),
           child,
         ],
@@ -226,7 +228,8 @@ class LiquidGlassSurface extends StatelessWidget {
     this.tintColor,
     this.borderColor,
     this.borderWidth = 0.9,
-    this.blurSigma = 18,
+    this.blurSigma = 12,
+    this.enableBlur = false,
     this.elevated = false,
   });
 
@@ -238,6 +241,7 @@ class LiquidGlassSurface extends StatelessWidget {
   final Color? borderColor;
   final double borderWidth;
   final double blurSigma;
+  final bool enableBlur;
   final bool elevated;
 
   @override
@@ -295,17 +299,30 @@ class LiquidGlassSurface extends StatelessWidget {
       child: child,
     );
 
-    final effectiveSigma =
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? 0.0 : blurSigma;
+    final effectiveSigma = (!enableBlur ||
+            (MediaQuery.maybeDisableAnimationsOf(context) ?? false))
+        ? 0.0
+        : blurSigma.clamp(0.0, 12.0);
     if (effectiveSigma <= 0) {
-      return ClipRRect(borderRadius: radius, child: body);
+      return ClipRRect(
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: body,
+      );
     }
 
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: effectiveSigma, sigmaY: effectiveSigma),
-        child: body,
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(
+            sigmaX: effectiveSigma,
+            sigmaY: effectiveSigma,
+            tileMode: TileMode.clamp,
+          ),
+          child: body,
+        ),
       ),
     );
   }
@@ -348,7 +365,7 @@ class _LiquidPressScaleState extends State<LiquidPressScale> {
         scale: (_pressed && widget.enabled) ? widget.scaleDown : 1.0,
         duration: Duration(milliseconds: _pressed ? 85 : 220),
         curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
-        child: widget.child,
+        child: RepaintBoundary(child: widget.child),
       ),
     );
   }
@@ -362,7 +379,7 @@ class LiquidSegmentedControl<T> extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     this.accentColor,
-    this.useBlur = true,
+    this.useBlur = false,
     this.compact = false,
   });
 
@@ -386,7 +403,8 @@ class LiquidSegmentedControl<T> extends StatelessWidget {
 
     return LiquidGlassSurface(
       borderRadius: compact ? 13 : 16,
-      blurSigma: useBlur ? 14 : 0,
+      blurSigma: useBlur ? 12 : 0,
+      enableBlur: useBlur,
       fillColor: p.trackBg,
       borderColor: p.rimSubtle,
       borderWidth: 0.7,
@@ -487,7 +505,7 @@ class LiquidSheetShell extends StatelessWidget {
     final p = LiquidPalette.of(context);
     const radius = BorderRadius.vertical(top: Radius.circular(28));
     final sigma =
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? 0.0 : 28.0;
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? 0.0 : 12.0;
 
     final surface = Container(
       decoration: BoxDecoration(
@@ -512,10 +530,17 @@ class LiquidSheetShell extends StatelessWidget {
 
     final clipped = ClipRRect(
       borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
       child: sigma > 0
-          ? BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-              child: surface,
+          ? RepaintBoundary(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(
+                  sigmaX: sigma,
+                  sigmaY: sigma,
+                  tileMode: TileMode.clamp,
+                ),
+                child: surface,
+              ),
             )
           : surface,
     );
