@@ -42,12 +42,12 @@ Forcing DND can block incoming calls, priority notifications, or vibrations you 
 
 ## Installation (APK)
 
-1. Download the latest APK from the [Releases](../../releases) page.
+1. Download the latest APK from the [Releases](../../releases) page (or add `https://github.com/manikbaunthiyal/silent-timer` in **Obtainium** for automatic updates).
 2. Install the APK on Android `7.0+` (`API 24+`, universal `arm64-v8a` / `armeabi-v7a` / `x86_64`).
 3. Open **Silent Timer** and tap **Grant sound mode access** (required by Android so an app can change ringer mode).
 4. *(Recommended for strict OEM battery savers like vivo/iQOO, Xiaomi, Oppo, Realme, or Samsung)* Tap **Allow background running** in the app if shown, and allow **Notifications** on Android 13+ so you can see and stop active timers from the notification shade.
 
-> **Signing note:** Prebuilt APKs from this repository are currently signed with the project's default Android debug signing config (`signingConfig = debug` in `android/app/build.gradle.kts`) for sideloading convenience. If you fork or distribute your own release builds, configure your own private release keystore locally (keep `key.properties` and `.jks`/`.keystore` files out of git).
+> **Signing note:** Official GitHub Release APKs (`v1.3.0+`) are signed with the project's release keystore (`android/key.properties` is kept local and gitignored). If you fork or build locally without `android/key.properties`, `android/app/build.gradle.kts` safely falls back to debug signing so `flutter build apk --release` still works out of the box.
 
 ## Permissions Used
 
